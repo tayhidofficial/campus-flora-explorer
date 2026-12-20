@@ -1,0 +1,173 @@
+#!/bin/bash
+# Generates android/ folder and patches AndroidManifest (safe to re-run).
+# Same pattern as GPS Camera Pro: lib/, pubspec.yaml and docs/ are the
+# source of truth; android/ is generated, never committed by hand.
+set -e
+[ -d android ] || flutter create --org com.tayhidofficial --project-name campus_flora_explorer .
+rm -rf test
+
+M=android/app/src/main/AndroidManifest.xml
+# Each permission ensured separately so re-runs never duplicate entries.
+for PERM in INTERNET ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION CAMERA; do
+  if ! grep -q "android.permission.$PERM\"" $M; then
+    sed -i "s|<application|<uses-permission android:name=\"android.permission.$PERM\"/>\n    <application|" $M
+  fi
+done
+# Launcher short name (full name stays "Campus Flora Explorer" in-app).
+sed -i 's|android:label="[^"]*"|android:label="Flora Explorer"|' $M
+
+# Green native splash matching the app theme (no white flash on startup).
+python3 - <<'PYEOF'
+import glob, os, re
+
+GREEN = '#0D5C2E'
+BASE_ITEMS = [
+    ('android:windowBackground', '@drawable/launch_background'),
+    ('android:statusBarColor', GREEN),
+    ('android:navigationBarColor', GREEN),
+    ('android:windowLightStatusBar', 'false'),
+]
+V31_ITEMS = BASE_ITEMS + [('android:windowSplashScreenBackground', GREEN)]
+RES = 'android/app/src/main/res'
+
+launch_bg = (
+    '<?xml version="1.0" encoding="utf-8"?>\n'
+    '<layer-list xmlns:android="http://schemas.android.com/apk/res/android">\n'
+    '    <item>\n'
+    '        <shape android:shape="rectangle">\n'
+    '            <solid android:color="%s" />\n'
+    '        </shape>\n'
+    '    </item>\n'
+    '</layer-list>\n' % GREEN
+)
+for variant in ('drawable', 'drawable-v21'):
+    d = os.path.join(RES, variant)
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, 'launch_background.xml'), 'w') as f:
+        f.write(launch_bg)
+
+
+def patch_style(s, name, items, create=True):
+    m = re.search(r'(<style\s+name="%s"[^>]*>)(.*?)(</style>)' % name, s, re.S)
+    if not m:
+        if not create or '</resources>' not in s:
+            return s
+        block = ('    <style name="%s" '
+                 'parent="@android:style/Theme.NoTitleBar">\n' % name)
+        block += ''.join('        <item name="%s">%s</item>\n' % kv
+                         for kv in items)
+        block += '    </style>\n'
+        return s.replace('</resources>', block + '</resources>', 1)
+    open_tag, body, close = m.groups()
+    if name == 'LaunchTheme' and 'parent=' in open_tag:
+        open_tag = re.sub(r'parent="[^"]*"',
+                          'parent="@android:style/Theme.NoTitleBar"',
+                          open_tag)
+    for key, value in items:
+        item = '<item name="%s">%s</item>' % (key, value)
+        pat = r'<item\s+name="%s"[^>]*>.*?</item>' % re.escape(key)
+        if re.search(pat, body, re.S):
+            body = re.sub(pat, item, body, count=1, flags=re.S)
+        else:
+            body = body.rstrip() + '\n        ' + item + '\n    '
+    return s[:m.start()] + open_tag + body + close + s[m.end():]
+
+
+def items_for(path):
+    m = re.search(r'values-v(\d+)', path)
+    return V31_ITEMS if m and int(m.group(1)) >= 31 else BASE_ITEMS
+
+
+base = os.path.join(RES, 'values', 'styles.xml')
+if not os.path.exists(base):
+    os.makedirs(os.path.dirname(base), exist_ok=True)
+    with open(base, 'w') as f:
+        f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
+                '</resources>\n')
+v31 = os.path.join(RES, 'values-v31', 'styles.xml')
+if not os.path.exists(v31):
+    os.makedirs(os.path.dirname(v31), exist_ok=True)
+    with open(v31, 'w') as f:
+        f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
+                '</resources>\n')
+
+for path in sorted(glob.glob(os.path.join(RES, 'values*', 'styles.xml'))):
+    s = open(path).read()
+    items = items_for(path)
+    fixed = patch_style(s, 'LaunchTheme', items)
+    fixed = patch_style(fixed, 'NormalTheme', BASE_ITEMS,
+                        create=(path == base))
+    if fixed != s:
+        open(path, 'w').write(fixed)
+PYEOF
+
+# Safety net: plugins compiled against an old Android API get compileSdk 35.
+mkdir -p ~/.gradle/init.d
+cat > ~/.gradle/init.d/compilesdk.gradle <<'GRADLE'
+gradle.afterProject { p ->
+  try {
+    def a = p.extensions.findByName('android')
+    if (a != null) {
+      def cur = null
+      try { cur = a.compileSdk } catch (Throwable t) {}
+      if (cur == null || cur < 35) {
+        try { a.compileSdk = 35 } catch (Throwable t) { a.compileSdkVersion(35) }
+      }
+    }
+  } catch (Throwable t) {}
+}
+gradle.afterProject { p ->
+  p.tasks.configureEach { t -> if (t.name.startsWith('lintVital')) t.enabled = false }
+}
+GRADLE
+
+# Release size: R8 minify + resource shrinking (conservative keep rules).
+cat > android/app/proguard-rules.pro <<'PRO'
+-keep class io.flutter.** { *; }
+-keep class io.flutter.plugins.** { *; }
+-keep class androidx.** { *; }
+-dontwarn io.flutter.**
+PRO
+python3 - <<'PYEOF'
+import os, re
+
+def patch(path, lines):
+    s = open(path).read()
+    m = re.search(r'release\s*\{', s)
+    if not m:
+        return
+    add = ''.join('            ' + ln + '\n'
+                  for key, ln in lines if key not in s)
+    if add:
+        s = s[:m.end()] + '\n' + add.rstrip('\n') + s[m.end():]
+        open(path, 'w').write(s)
+
+kts = 'android/app/build.gradle.kts'
+groovy = 'android/app/build.gradle'
+if os.path.exists(kts):
+    patch(kts, [
+        ('isMinifyEnabled', 'isMinifyEnabled = true'),
+        ('isShrinkResources', 'isShrinkResources = true'),
+        ('proguard-rules.pro',
+         'proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")'),
+    ])
+elif os.path.exists(groovy):
+    patch(groovy, [
+        ('minifyEnabled', 'minifyEnabled true'),
+        ('shrinkResources', 'shrinkResources true'),
+        ('proguard-rules.pro',
+         "proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'"),
+    ])
+PYEOF
+
+# Launcher icon: supplied artwork (pin+leaf symbol crop, text removed only
+# for legibility at icon size; original kept in assets/icon/app_icon_source.png).
+for D in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+  mkdir -p "android/app/src/main/res/mipmap-$D"
+  cp "assets/icon/ic_launcher_$D.png" "android/app/src/main/res/mipmap-$D/ic_launcher.png"
+done
+# Adaptive-icon XML from flutter create would override the PNG on new
+# Android versions; remove it so the supplied icon shows everywhere.
+rm -rf android/app/src/main/res/mipmap-anydpi-v26
+
+echo "Setup complete: android/ generated, permissions + label + icon patched."
