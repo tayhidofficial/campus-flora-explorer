@@ -16,6 +16,7 @@ dependencies:
   shared_preferences: ^2.3.3
   supabase_flutter: ^2.12.0
   image_picker: ^1.1.2
+  image_cropper: ^8.0.2
   flutter_image_compress: ^2.3.0
   http: ^1.2.2
   url_launcher: ^6.3.1
@@ -29,3 +30,9 @@ flutter:
   uses-material-design: true
   assets:
     - assets/icon/app_icon_1024.png
+    - assets/logos/developer.png
+    - assets/logos/icon-github.png
+    - assets/logos/icon-linkedin.png
+    - assets/logos/icon-orcid.png
+    - assets/logos/icon-portfolio.png
+    - assets/images/welcome_bg.webp

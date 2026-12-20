@@ -13,6 +13,23 @@ for PERM in INTERNET ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION CAMERA; do
     sed -i "s|<application|<uses-permission android:name=\"android.permission.$PERM\"/>\n    <application|" $M
   fi
 done
+# image_cropper: UCrop activity must be declared in the manifest
+# (android/ is generated in CI, so patch it here; safe to re-run).
+if ! grep -q "UCropActivity" $M; then
+  python3 - <<'PYEOF'
+import re
+m = 'android/app/src/main/AndroidManifest.xml'
+s = open(m).read()
+activity = ('        <activity\n'
+            '            android:name="com.yalantis.ucrop.UCropActivity"\n'
+            '            android:screenOrientation="portrait"\n'
+            '            android:theme="@style/Theme.AppCompat.Light.NoActionBar"/>\n')
+if 'UCropActivity' not in s and '</application>' in s:
+    s = s.replace('</application>', activity + '    </application>', 1)
+    open(m, 'w').write(s)
+PYEOF
+fi
+
 # Launcher short name (full name stays "Campus Flora Explorer" in-app).
 sed -i 's|android:label="[^"]*"|android:label="Flora Explorer"|' $M
 
