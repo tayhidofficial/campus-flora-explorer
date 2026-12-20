@@ -1,11 +1,15 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:http/http.dart' as http;
+import 'package:image_cropper/image_cropper.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -31,6 +35,7 @@ Future<void> main() async {
   runApp(const FloraApp());
 }
 
+const String kAppVersion = '1.0.0';
 const Color kGreen900 = Color(0xFF0B3D20);
 const Color kGreen800 = Color(0xFF0D5C2E);
 const Color kGreen700 = Color(0xFF0D7A38);
@@ -146,6 +151,17 @@ String statusLabel(String status, int lang) {
   return (map[status] ?? [status, status])[lang];
 }
 
+/// Rejected contributions stay visible to their owner for 30 days
+/// after review (falling back to submission time), then are hidden
+/// client-side. Records with no usable date stay visible.
+bool isRejectedExpired(Plant p) {
+  if (!p.isRejected) return false;
+  final when =
+      DateTime.tryParse(p.reviewedAt) ?? DateTime.tryParse(p.submittedAt);
+  if (when == null) return false;
+  return DateTime.now().difference(when) > const Duration(days: 30);
+}
+
 Color statusColor(String status) {
   switch (status) {
     case PlantStatus.approved:
@@ -222,6 +238,321 @@ class L {
     'report': ['Report / Suggest edit', 'রিপোর্ট / সংশোধনের পরামর্শ'],
     'edit': ['Edit', 'সম্পাদনা'],
     'refresh': ['Refresh', 'রিফ্রেশ'],
+    'checkingUpdates': ['Checking for updates...', 'আপডেট চেক করা হচ্ছে...'],
+    'latestVersion': ['You\'re on the latest version', 'আপনি সর্বশেষ সংস্করণ ব্যবহার করছেন'],
+    'updateAvailable': ['Update available', 'আপডেট পাওয়া গেছে'],
+    'updateAvailableVersion': ['Update available v{version}', 'আপডেট পাওয়া গেছে v{version}'],
+    'updateAvailableBody': ['Campus Flora Explorer v{version} is available. Download it now?', 'Campus Flora Explorer v{version} পাওয়া যাচ্ছে। এখনই ডাউনলোড করবেন?'],
+    'whatsNew': ['What\'s new', 'নতুন কী আছে'],
+    'apkSize': ['APK size: {size} MB', 'APK-এর আকার: {size} MB'],
+    'cancel': ['Cancel', 'বাতিল'],
+    'update': ['Update', 'আপডেট'],
+    'version': ['Version {version}', 'সংস্করণ {version}'],
+    'versionColon': ['Version: {version}', 'সংস্করণ: {version}'],
+    'freeSource': ['Free • Source Available • ', 'ফ্রি • সোর্স উন্মুক্ত • '],
+    'noAds': ['No Ads', 'বিজ্ঞাপন নেই'],
+    'welcomeTagline': ['Explore, learn and navigate to every campus plant', 'ক্যাম্পাসের প্রতিটি গাছ খুঁজুন, জানুন, পৌঁছান'],
+    'applicationStatus': ['Application Status', 'অ্যাপ্লিকেশন স্ট্যাটাস'],
+    'loadingPlants': ['Loading plants...', 'গাছ লোড হচ্ছে...'],
+    'loadingPct': ['Loading... {pct}%', 'লোড হচ্ছে... {pct}%'],
+    'developedBy': ['Developed by', 'ডেভেলপ করেছেন'],
+    'loadingCampus': ['Loading your campus…', 'আপনার ক্যাম্পাস লোড হচ্ছে…'],
+    'loadingSettings': ['Loading settings…', 'সেটিংস লোড হচ্ছে…'],
+    'loadingPlantsEllipsis': ['Loading plants…', 'গাছ লোড হচ্ছে…'],
+    'almostReady': ['Almost ready…', 'প্রায় প্রস্তুত…'],
+    'couldNotOpenLink': ['Could not open link', 'লিংক খোলা যায়নি'],
+    'unknownSpecies': ['Unknown species', 'অজানা প্রজাতি'],
+    'selectCampusTagline': ['Explore, Learn, and Document\nCampus Plant Diversity', 'ক্যাম্পাসের উদ্ভিদ বৈচিত্র্য খুঁজুন, জানুন ও নথিভুক্ত করুন'],
+    'selectYourCampus': ['Select Your Campus', 'আপনার ক্যাম্পাস নির্বাচন করুন'],
+    'selectCampusNote': ['Shown only on first launch — your choice is remembered.', 'শুধু প্রথমবার দেখানো হয় — আপনার পছন্দ মনে রাখা হবে।'],
+    'govtEdwardCollege': ['Government Edward College', 'সরকারি এডওয়ার্ড কলেজ'],
+    'govtEdwardCollegePabna': ['Government Edward College, Pabna', 'সরকারি এডওয়ার্ড কলেজ, পাবনা'],
+    'pabnaBangladesh': ['Pabna, Bangladesh', 'পাবনা, বাংলাদেশ'],
+    'moreCampusesLater': ['More campuses coming later', 'আরও ক্যাম্পাস শীঘ্রই আসছে'],
+    'continue': ['Continue →', 'এগিয়ে যান →'],
+    'validEmail': ['Enter a valid email address', 'সঠিক ইমেইল ঠিকানা দিন'],
+    'tempEmailNotAllowed': ['Temporary email is not allowed', 'অস্থায়ী ইমেইল অনুমোদিত নয়'],
+    'allowedEmailDomains': ['Use a Gmail, Yahoo, .edu or .bd email to sign up', 'সাইন আপের জন্য Gmail, Yahoo, .edu বা .bd ইমেইল ব্যবহার করুন'],
+    'emailContainsName': ['Email should contain part of your full name', 'ইমেইলে আপনার পুরো নামের অংশ থাকতে হবে'],
+    'enterCollege': ['Enter your college name', 'আপনার কলেজের নাম দিন'],
+    'enterFullName': ['Enter your full name', 'আপনার পুরো নাম দিন'],
+    'enterDepartment': ['Enter your department', 'আপনার বিভাগের নাম দিন'],
+    'collegeName': ['College name', 'কলেজের নাম'],
+    'fullName': ['Full Name', 'পুরো নাম'],
+    'fullNameHint': ['e.g. Md Tayhid Hasan', 'যেমন Md Tayhid Hasan'],
+    'department': ['Department', 'বিভাগ'],
+    'departmentOptional': ['Department (optional)', 'বিভাগ (ঐচ্ছিক)'],
+    'departmentHint': ['e.g. Botany', 'যেমন উদ্ভিদবিজ্ঞান'],
+    'role': ['Role · পরিচয়', 'পরিচয় · Role'],
+    'level': ['Level', 'স্তর'],
+    'gender': ['Gender', 'লিঙ্গ'],
+    'email': ['Email', 'ইমেইল'],
+    'chooseAvatar': ['Choose your avatar', 'আপনার অ্যাভাটার বেছে নিন'],
+    'enterEmail': ['Enter your email', 'আপনার ইমেইল দিন'],
+    'codeSentToEmail': ['Email code sent to {email}', '{email}-এ ইমেইল কোড পাঠানো হয়েছে'],
+    'couldNotSendCode': ['Could not send code. Check email / try again later', 'কোড পাঠানো যায়নি। ইমেইল যাচাই করুন / পরে আবার চেষ্টা করুন'],
+    'wrongExpiredCode': ['Wrong or expired code', 'ভুল বা মেয়াদোত্তীর্ণ কোড'],
+    'enterEmailPassword': ['Enter your email and password', 'আপনার ইমেইল ও পাসওয়ার্ড দিন'],
+    'signInFailed': ['Sign in failed. Check email and password', 'সাইন ইন ব্যর্থ হয়েছে। ইমেইল ও পাসওয়ার্ড যাচাই করুন'],
+    'signupIntro': ['Create your profile to add plants and track your contributions. An email code will be emailed — no password needed.', 'গাছ যোগ করতে ও আপনার অবদান দেখতে প্রোফাইল তৈরি করুন। ইমেইলে একটি কোড পাঠানো হবে — পাসওয়ার্ড লাগবে না।'],
+    'loginIntro': ['Login with an email code. Your profile and contributions will come back on any phone.', 'ইমেইল কোড দিয়ে লগইন করুন। যেকোনো ফোনে আপনার প্রোফাইল ও অবদান ফিরে আসবে।'],
+    'useEmailCodeInstead': ['Use email code instead', 'পরিবর্তে ইমেইল কোড ব্যবহার করুন'],
+    'usePasswordInstead': ['Use password instead', 'পরিবর্তে পাসওয়ার্ড ব্যবহার করুন'],
+    'password': ['Password', 'পাসওয়ার্ড'],
+    'pleaseWait': ['Please wait…', 'অনুগ্রহ করে অপেক্ষা করুন…'],
+    'signIn': ['Sign in', 'সাইন ইন'],
+    'sendEmailCode': ['Send email code', 'ইমেইল কোড পাঠান'],
+    'codeSentTo': ['Code sent to {email}', '{email}-এ কোড পাঠানো হয়েছে'],
+    'emailCode': ['Email code', 'ইমেইল কোড'],
+    'verifyContinue': ['Verify & continue', 'যাচাই করে এগিয়ে যান'],
+    'resendCode': ['Resend code', 'আবার কোড পাঠান'],
+    'alreadyAccount': ['Already have an account? Login', 'আগে থেকেই অ্যাকাউন্ট আছে? লগইন করুন'],
+    'newHere': ['New here? Create account', 'নতুন এসেছেন? অ্যাকাউন্ট তৈরি করুন'],
+    'browseOnlySignup': ['browse only, signup needed to add plants', 'শুধু দেখতে পারবেন, গাছ যোগ করতে সাইন আপ লাগবে'],
+    'loginToSeeProfile': ['Login to see your profile', 'প্রোফাইল দেখতে লগইন করুন'],
+    'completeProfile': ['Complete profile', 'প্রোফাইল সম্পূর্ণ করুন'],
+    'editProfile': ['Edit Profile', 'প্রোফাইল সম্পাদনা করুন'],
+    'profileSaved': ['Profile saved', 'প্রোফাইল সংরক্ষিত হয়েছে'],
+    'couldNotSave': ['Could not save', 'সংরক্ষণ করা যায়নি'],
+    'saveProfile': ['Save profile', 'প্রোফাইল সংরক্ষণ করুন'],
+    'liveData': ['Live data from the online database', 'অনলাইন ডাটাবেস থেকে সরাসরি ডেটা'],
+    'offlineCached': ['Offline — showing last cached online data', 'অফলাইন — সর্বশেষ সংরক্ষিত অনলাইন ডেটা দেখানো হচ্ছে'],
+    'sampleSeedComing': ['Sample seed data — field data coming', 'নমুনা ডেটা — মাঠের ডেটা আসছে'],
+    'exploreGreenCampus': ['Explore your green campus', 'আপনার সবুজ ক্যাম্পাস ঘুরে দেখুন'],
+    'mapSearchNavigate': ['Map, search and navigate to every plant', 'প্রতিটি গাছ মানচিত্রে খুঁজুন ও পৌঁছান'],
+    'waitingToSync': ['{count} waiting to sync', '{count}টি সিঙ্কের অপেক্ষায়'],
+    'locationPermissionNeeded': ['Location permission needed', 'অবস্থানের অনুমতি প্রয়োজন'],
+    'couldNotGetGps': ['Could not get GPS location', 'GPS অবস্থান পাওয়া যায়নি'],
+    'satellite': ['Satellite', 'স্যাটেলাইট'],
+    'minWalk': ['min walk', 'মিনিট হাঁটা'],
+    'min': ['min', 'মিনিট'],
+    'straightLineGuide': ['Straight-line guide (walking route unavailable)', 'সরলরেখার নির্দেশনা (হাঁটার রুট পাওয়া যায়নি)'],
+    'photoCredit': ['Photo: {credit} · iNaturalist', 'ছবি: {credit} · iNaturalist'],
+    'localName': ['Local name', 'স্থানীয় নাম'],
+    'condition': ['Condition', 'অবস্থা'],
+    'quantity': ['Quantity', 'পরিমাণ'],
+    'manyUncountable': ['Many (uncountable)', 'অনেক (গণনা করা যায় না)'],
+    'notes': ['Notes', 'নোট'],
+    'threats': ['Threats', 'ঝুঁকি'],
+    'authenticSources': ['From authentic sources', 'নির্ভরযোগ্য সূত্র থেকে'],
+    'onlineInfoFailed': ['Online information could not be loaded (offline?). Local data above still works.', 'অনলাইন তথ্য লোড করা যায়নি (অফলাইন?)। উপরের স্থানীয় ডেটা এখনো কাজ করবে।'],
+    'inatCommonName': ['iNaturalist common name: {name}', 'iNaturalist-এর প্রচলিত নাম: {name}'],
+    'gbifTaxonomy': ['GBIF taxonomy: family {family}', 'GBIF শ্রেণিবিন্যাস: পরিবার {family}'],
+    'gbifGenus': [', genus {genus}', ', গণ {genus}'],
+    'reportSubmitted': ['Report submitted for admin approval', 'অ্যাডমিনের অনুমোদনের জন্য রিপোর্ট জমা হয়েছে'],
+    'type': ['Type', 'ধরন'],
+    'whatWrong': ['What is wrong / what should change?', 'কী ভুল আছে / কী বদলানো উচিত?'],
+    'reportHint': ['e.g. This is actually a Jarul, not Krishnachura…', 'যেমন এটি আসলে জারুল, কৃষ্ণচূড়া নয়…'],
+    'suggestedLandmark': ['Suggested landmark (optional)', 'প্রস্তাবিত স্থান (ঐচ্ছিক)'],
+    'suggestedNotes': ['Suggested notes (optional)', 'প্রস্তাবিত নোট (ঐচ্ছিক)'],
+    'adminApprovalRequired': ['Admin approval is required before any change takes effect.', 'কোনো পরিবর্তন কার্যকর হওয়ার আগে অ্যাডমিনের অনুমোদন প্রয়োজন।'],
+    'writeShortMessage': ['Write a short message', 'সংক্ষেপে বার্তা লিখুন'],
+    'submit': ['Submit', 'জমা দিন'],
+    'noPlantsFound': ['No plants found', 'কোনো গাছ পাওয়া যায়নি'],
+    'campusCentreNote': ['Campus centre (tap GPS to use your location)', 'ক্যাম্পাসের কেন্দ্র (আপনার অবস্থান ব্যবহার করতে GPS চাপুন)'],
+    'existingLocation': ['Existing location', 'বিদ্যমান অবস্থান'],
+    'maxPhotos': ['Maximum 3 photos', 'সর্বোচ্চ ৩টি ছবি'],
+    'camera': ['Camera', 'ক্যামেরা'],
+    'galleryUpTo3': ['Gallery (up to 3)', 'গ্যালারি (সর্বোচ্চ ৩টি)'],
+    'photoPickerFailed': ['Photo picker failed', 'ছবি বেছে নেওয়া যায়নি'],
+    'gpsAccuracyNote': ['GPS ±{accuracy} m — check the point before saving', 'GPS ±{accuracy} মি. — সংরক্ষণের আগে বিন্দুটি যাচাই করুন'],
+    'validLatLng': ['Enter valid latitude / longitude', 'সঠিক অক্ষাংশ / দ্রাঘিমাংশ দিন'],
+    'newSpeciesNeedsNames': ['New species needs English + scientific name', 'নতুন প্রজাতির জন্য ইংরেজি ও বৈজ্ঞানিক নাম লাগবে'],
+    'writeLandmarkName': ['Write the landmark name', 'স্থানের নাম লিখুন'],
+    'savedResubmitted': ['Saved & resubmitted for approval', 'সংরক্ষিত ও অনুমোদনের জন্য আবার জমা হয়েছে'],
+    'publishedToMap': ['Published to the map', 'মানচিত্রে প্রকাশিত হয়েছে'],
+    'submittedPending': ['Submitted — pending admin approval', 'জমা হয়েছে — অ্যাডমিনের অনুমোদনের অপেক্ষায়'],
+    'offlineSavedSync': ['Offline: saved on this phone, will sync automatically', 'অফলাইন: এই ফোনে সংরক্ষিত হয়েছে, স্বয়ংক্রিয়ভাবে সিঙ্ক হবে'],
+    'adminPublishBanner': ['As admin, your plant publishes straight to the online map, credited to Md Tayhid Hasan, Admin.', 'অ্যাডমিন হিসেবে আপনার গাছ সরাসরি অনলাইন মানচিত্রে প্রকাশিত হবে, কৃতিত্বে Md Tayhid Hasan, Admin।'],
+    'userApprovalBanner': ['Your plant goes to admin approval first. Approved plants appear on every phone with your name credit.', 'আপনার গাছ প্রথমে অ্যাডমিনের অনুমোদনের জন্য যাবে। অনুমোদিত গাছ আপনার নামের কৃতিত্বসহ সব ফোনে দেখা যাবে।'],
+    'photosTitle': ['Photos (max 3: whole plant / leaf / flower-fruit)', 'ছবি (সর্বোচ্চ ৩টি: পুরো গাছ / পাতা / ফুল-ফল)'],
+    'addPhoto': ['Add photo', 'ছবি যোগ করুন'],
+    'newSpeciesNotInList': ['New species (not in list)', 'নতুন প্রজাতি (তালিকায় নেই)'],
+    'englishName': ['English name', 'ইংরেজি নাম'],
+    'englishNameHint': ['e.g. Krishnachura', 'যেমন Krishnachura'],
+    'banglaName': ['Bangla name', 'বাংলা নাম'],
+    'scientificNameGbif': ['Scientific name (GBIF check)', 'বৈজ্ঞানিক নাম (GBIF যাচাই)'],
+    'scientificHint': ['Start typing, e.g. Delonix…', 'লিখতে শুরু করুন, যেমন Delonix…'],
+    'familyAutoGbif': ['Auto-filled from GBIF', 'GBIF থেকে স্বয়ংক্রিয়ভাবে পূরণ হবে'],
+    'latitude': ['Latitude', 'অক্ষাংশ'],
+    'longitude': ['Longitude', 'দ্রাঘিমাংশ'],
+    'landmark': ['Landmark', 'স্থান'],
+    'landmarkName': ['Landmark name', 'স্থানের নাম'],
+    'writePlaceName': ['Write the place name', 'জায়গার নাম লিখুন'],
+    'howManyPlants': ['How many plants?', 'কয়টি গাছ?'],
+    'localNameOptional': ['Local name (optional)', 'স্থানীয় নাম (ঐচ্ছিক)'],
+    'localNameHint': ['Name used locally, if different', 'স্থানীয়ভাবে ব্যবহৃত নাম, ভিন্ন হলে'],
+    'threatsOptional': ['Threats (optional)', 'ঝুঁকি (ঐচ্ছিক)'],
+    'threatsHint': ['e.g. Branch broken, disease spots, may be cut for construction…', 'যেমন ডাল ভাঙা, রোগের দাগ, নির্মাণের জন্য কাটা হতে পারে…'],
+    'notesHint': ['Flowering now? Fruit? Anything special…', 'এখন ফুল ফুটছে? ফল ধরেছে? বিশেষ কিছু…'],
+    'saveResubmit': ['Save & resubmit', 'সংরক্ষণ করে আবার জমা দিন'],
+    'savePlant': ['Save plant', 'গাছ সংরক্ষণ করুন'],
+    'loginContributions': ['Login to add plants and see your submission status, approval notifications and admin feedback here.', 'গাছ যোগ করতে এবং এখানে জমার অবস্থা, অনুমোদনের বিজ্ঞপ্তি ও অ্যাডমিনের মতামত দেখতে লগইন করুন।'],
+    'attentionItems': ['{count} item(s) need your attention', '{count}টি বিষয়ে আপনার মনোযোগ প্রয়োজন'],
+    'adminFeedbackBelow': ['Admin feedback is shown below — edit and resubmit.', 'অ্যাডমিনের মতামত নিচে দেখানো হয়েছে — সম্পাদনা করে আবার জমা দিন।'],
+    'myPlants': ['My plants', 'আমার গাছ'],
+    'noSubmissions': ['No submissions yet. Tap + to add your first plant.', 'এখনো কোনো জমা নেই। প্রথম গাছ যোগ করতে + চাপুন।'],
+    'myReports': ['My reports / suggestions', 'আমার রিপোর্ট / পরামর্শ'],
+    'noReports': ['No reports yet.', 'এখনো কোনো রিপোর্ট নেই।'],
+    'approvedOnMap': ['🎉 Approved — now on the campus map!', '🎉 অনুমোদিত — এখন ক্যাম্পাসের মানচিত্রে!'],
+    'editResubmit': ['Edit & resubmit', 'সম্পাদনা করে আবার জমা দিন'],
+    'adminIntro': ['Submissions come from signed-in users in the online database. Approving publishes the plant on every phone\'s map with the contributor\'s credit.', 'জমাগুলো অনলাইন ডাটাবেসে সাইন-ইন করা ব্যবহারকারীদের কাছ থেকে আসে। অনুমোদন করলে অবদানকারীর কৃতিত্বসহ গাছটি সব ফোনের মানচিত্রে প্রকাশিত হবে।'],
+    'nothingWaiting': ['Nothing waiting for review', 'পর্যালোচনার অপেক্ষায় কিছু নেই'],
+    'reportsSuggestions': ['Reports / suggestions', 'রিপোর্ট / পরামর্শ'],
+    'rejectedHidden': ['Rejected / hidden', 'বাতিল / লুকানো'],
+    'byReporter': ['By: {name} · {department}', 'জমা দিয়েছেন: {name} · {department}'],
+    'suggested': ['Suggested: {value}', 'প্রস্তাবিত: {value}'],
+    'hideAlso': ['Also hide this plant from map', 'এই গাছটিকে মানচিত্র থেকেও লুকান'],
+    'noteToReporter': ['Note to reporter (reject / need attention)', 'রিপোর্টকারীকে নোট (বাতিল / মনোযোগ প্রয়োজন)'],
+    'reportReviewed': ['Report reviewed', 'রিপোর্ট পর্যালোচনা হয়েছে'],
+    'couldNotReview': ['Could not review (offline?)', 'পর্যালোচনা করা যায়নি (অফলাইন?)'],
+    'whyRejected': ['Why rejected?', 'কেন বাতিল করা হলো?'],
+    'whatNeeded': ['What is needed for approval?', 'অনুমোদনের জন্য কী প্রয়োজন?'],
+    'rejectHint': ['e.g. Duplicate of existing plant / wrong location…', 'যেমন বিদ্যমান গাছের পুনরাবৃত্তি / ভুল অবস্থান…'],
+    'attentionHint': ['e.g. Add a clear leaf photo and correct the name…', 'যেমন পাতার স্পষ্ট ছবি যোগ করুন ও নাম ঠিক করুন…'],
+    'send': ['Send', 'পাঠান'],
+    'writeNoteContributor': ['Write a note for the contributor', 'অবদানকারীর জন্য নোট লিখুন'],
+    'doneContributor': ['Done — contributor will see it in My Contributions', 'সম্পন্ন — অবদানকারী আমার অবদান-এ এটি দেখতে পাবেন'],
+    'couldNotSaveOffline': ['Could not save (offline?)', 'সংরক্ষণ করা যায়নি (অফলাইন?)'],
+    'scientific': ['Scientific', 'বৈজ্ঞানিক'],
+    'familyHabit': ['Family / Habit', 'পরিবার / প্রকৃতি'],
+    'addedBy': ['Added by', 'যোগ করেছেন'],
+    'photos': ['Photos', 'ছবি'],
+    'submitted': ['Submitted', 'জমা দেওয়া হয়েছে'],
+    'status': ['Status', 'অবস্থা'],
+    'reviewNote': ['Review note', 'পর্যালোচনার নোট'],
+    'noPhotosSubmitted': ['No photos submitted', 'কোনো ছবি জমা দেওয়া হয়নি'],
+    'editObservation': ['Edit / fix this observation', 'এই পর্যবেক্ষণ সম্পাদনা / ঠিক করুন'],
+    'hideFromMap': ['Hide from map', 'মানচিত্র থেকে লুকান'],
+    'guest': ['Guest', 'অতিথি'],
+    'browseOnlyLogin': ['Browse only — login to contribute', 'শুধু দেখতে পারবেন — অবদান রাখতে লগইন করুন'],
+    'waitingSyncSub': ['{count} submission(s) waiting to sync', '{count}টি জমা সিঙ্কের অপেক্ষায়'],
+    'refreshed': ['Refreshed', 'রিফ্রেশ হয়েছে'],
+    'changeCampus': ['Change campus', 'ক্যাম্পাস বদলান'],
+    'adminCounts': ['{plants} plant(s), {reports} report(s) waiting', '{plants}টি গাছ, {reports}টি রিপোর্ট অপেক্ষমাণ'],
+    'licenseSummary': ['PolyForm Noncommercial License 1.0.0 — free for non-commercial use (personal, research, educational) keeping the Required Notice crediting Md Tayhid Hasan. Commercial use requires prior written permission.', 'PolyForm Noncommercial License 1.0.0 — Md Tayhid Hasan-কে কৃতিত্ব দেওয়া Required Notice রেখে অ-বাণিজ্যিক ব্যবহারের (ব্যক্তিগত, গবেষণা, শিক্ষামূলক) জন্য ফ্রি। বাণিজ্যিক ব্যবহারে আগে লিখিত অনুমতি লাগবে।'],
+    'close': ['Close', 'বন্ধ করুন'],
+    'aboutBody': ['A flora exploration map of Government Edward College, Pabna — search, browse and navigate to campus plants with verified botanical data. Students and staff contribute observations; the admin verifier approves them before they appear on the map, with contributor credit.', 'সরকারি এডওয়ার্ড কলেজ, পাবনার উদ্ভিদ অনুসন্ধানের মানচিত্র — যাচাই করা উদ্ভিদতাত্ত্বিক ডেটা দিয়ে ক্যাম্পাসের গাছ খুঁজুন, দেখুন ও পৌঁছান। শিক্ষার্থী ও কর্মীরা পর্যবেক্ষণ যোগ করেন; মানচিত্রে আসার আগে অ্যাডমিন যাচাইকারী অবদানকারীর কৃতিত্বসহ সেগুলো অনুমোদন করেন।'],
+    'dataSourcesCredits': ['Data sources & credits', 'ডেটার সূত্র ও কৃতিত্ব'],
+    'gbifDesc': ['Species name suggestions, taxonomy and family data.', 'প্রজাতির নামের পরামর্শ, শ্রেণিবিন্যাস ও পরিবারের ডেটা।'],
+    'inatDesc': ['Species photos and common names, with photographer attribution shown beside each photo.', 'প্রজাতির ছবি ও প্রচলিত নাম, প্রতিটি ছবির পাশে আলোকচিত্রীর কৃতিত্বসহ।'],
+    'wikiDesc': ['Bangla/English species descriptions (CC BY-SA).', 'বাংলা/ইংরেজি প্রজাতির বর্ণনা (CC BY-SA)।'],
+    'powoDesc': ['Accepted names and native range reference links.', 'গৃহীত নাম ও আদি বিস্তারের রেফারেন্স লিংক।'],
+    'osmDesc': ['Map data © OpenStreetMap contributors; satellite imagery © Esri.', 'মানচিত্রের ডেটা © OpenStreetMap অবদানকারী; স্যাটেলাইট ছবি © Esri।'],
+    'privacyLimits': ['Privacy & limits', 'গোপনীয়তা ও সীমা'],
+    'privacyBody': ['No ads, no analytics. Your profile is visible only to you (and the admin for review). Submitted plants, photos and contributor credit become public after admin approval. Limits: max 3 photos per observation (1 MB each after compression), submission rate limits to stop spam. Sample seed plants are labelled until replaced by field collection.', 'বিজ্ঞাপন নেই, অ্যানালিটিক্স নেই। আপনার প্রোফাইল শুধু আপনি (ও পর্যালোচনার জন্য অ্যাডমিন) দেখতে পান। জমা দেওয়া গাছ, ছবি ও অবদানকারীর কৃতিত্ব অ্যাডমিনের অনুমোদনের পর প্রকাশ্য হয়। সীমা: প্রতি পর্যবেক্ষণে সর্বোচ্চ ৩টি ছবি (কমপ্রেশনের পর প্রতিটি ১ MB), স্প্যাম ঠেকাতে জমার হার সীমিত। মাঠ থেকে সংগ্রহের মাধ্যমে বদলানো না হওয়া পর্যন্ত নমুনা গাছগুলো চিহ্নিত থাকবে।'],
+    'licenseBody': ['PolyForm Noncommercial License 1.0.0. Required Notice: Copyright 2026 Md Tayhid Hasan. Commercial use requires prior written permission.', 'PolyForm Noncommercial License 1.0.0। Required Notice: Copyright 2026 Md Tayhid Hasan। বাণিজ্যিক ব্যবহারে আগে লিখিত অনুমতি লাগবে।'],
+    'developerBio': ['Student developer from Bangladesh, combining Botany and Computer Science & Technology. Creator of GPS Camera Pro. Building Campus Flora Explorer to document the plant diversity of Government Edward College, Pabna — and to turn the campus into a living botanical classroom.', 'বাংলাদেশের শিক্ষার্থী ডেভেলপার, উদ্ভিদবিজ্ঞান ও কম্পিউটার সায়েন্স অ্যান্ড টেকনোলজির সমন্বয়ে কাজ করেন। GPS Camera Pro-এর নির্মাতা। সরকারি এডওয়ার্ড কলেজ, পাবনার উদ্ভিদ বৈচিত্র্য নথিভুক্ত করতে এবং ক্যাম্পাসকে জীবন্ত উদ্ভিদবিজ্ঞানের শ্রেণিকক্ষে পরিণত করতে Campus Flora Explorer তৈরি করছেন।'],
+    'Student': ['Student', 'শিক্ষার্থী'],
+    'Faculty Member': ['Faculty Member', 'শিক্ষক'],
+    'Administrative Officer': ['Administrative Officer', 'প্রশাসনিক কর্মকর্তা'],
+    'Office Staff': ['Office Staff', 'অফিস কর্মী'],
+    'Security Staff': ['Security Staff', 'নিরাপত্তা কর্মী'],
+    'Alumni': ['Alumni', 'প্রাক্তন শিক্ষার্থী'],
+    'Visitor': ['Visitor', 'দর্শনার্থী'],
+    'Intermediate': ['Intermediate', 'উচ্চমাধ্যমিক'],
+    'Honours': ['Honours', 'অনার্স'],
+    'Degree': ['Degree', 'ডিগ্রি'],
+    'Masters': ['Masters', 'মাস্টার্স'],
+    'Male': ['Male', 'পুরুষ'],
+    'Female': ['Female', 'নারী'],
+    'Hijra (Third Gender)': ['Hijra (Third Gender)', 'হিজড়া (তৃতীয় লিঙ্গ)'],
+    'Healthy': ['Healthy', 'সুস্থ'],
+    'Damaged': ['Damaged', 'ক্ষতিগ্রস্ত'],
+    'Diseased': ['Diseased', 'রোগাক্রান্ত'],
+    'Dead': ['Dead', 'মৃত'],
+    'Tree': ['Tree', 'গাছ'],
+    'Shrub': ['Shrub', 'গুল্ম'],
+    'Herb': ['Herb', 'ভেষজ'],
+    'Climber': ['Climber', 'লতা'],
+    'Grass': ['Grass', 'ঘাস'],
+    'Suggest edit': ['Suggest edit', 'সংশোধনের পরামর্শ'],
+    'Wrong location': ['Wrong location', 'ভুল অবস্থান'],
+    'Wrong identification': ['Wrong identification', 'ভুল শনাক্তকরণ'],
+    'Plant removed': ['Plant removed', 'গাছ সরানো হয়েছে'],
+    'Plant damaged': ['Plant damaged', 'গাছ ক্ষতিগ্রস্ত'],
+    'Other': ['Other', 'অন্যান্য'],
+    'Administrative Building': ['Administrative Building', 'প্রশাসনিক ভবন'],
+    'Bijoy 24 Hall': ['Bijoy 24 Hall', 'বিজয় ২৪ হল'],
+    'Bijoy 24 Hall Playground': ['Bijoy 24 Hall Playground', 'বিজয় ২৪ হল খেলার মাঠ'],
+    'BNCC Playground': ['BNCC Playground', 'বিএনসিসি খেলার মাঠ'],
+    'Botanical Garden': ['Botanical Garden', 'উদ্ভিদ উদ্যান'],
+    'Cafeteria': ['Cafeteria', 'ক্যাফেটেরিয়া'],
+    'Central Library': ['Central Library', 'কেন্দ্রীয় গ্রন্থাগার'],
+    'Degree Gate': ['Degree Gate', 'ডিগ্রি গেট'],
+    'Department of Bangla': ['Department of Bangla', 'বাংলা বিভাগ'],
+    'Department of Botany': ['Department of Botany', 'উদ্ভিদবিজ্ঞান বিভাগ'],
+    'Department of Chemistry': ['Department of Chemistry', 'রসায়ন বিভাগ'],
+    'Department of Economics': ['Department of Economics', 'অর্থনীতি বিভাগ'],
+    'Department of Physics': ['Department of Physics', 'পদার্থবিজ্ঞান বিভাগ'],
+    'Department of Zoology': ['Department of Zoology', 'প্রাণিবিজ্ঞান বিভাগ'],
+    'Dormitory': ['Dormitory', 'ছাত্রাবাস'],
+    'Gymnasium': ['Gymnasium', 'জিমনেসিয়াম'],
+    'July 36 Hall': ['July 36 Hall', 'জুলাই ৩৬ হল'],
+    'Kamal Uddin Hall': ['Kamal Uddin Hall', 'কামাল উদ্দিন হল'],
+    'Kamal Uddin Math': ['Kamal Uddin Math', 'কামাল উদ্দিন মাঠ'],
+    'Main Campus': ['Main Campus', 'মূল ক্যাম্পাস'],
+    'Main Gate': ['Main Gate', 'প্রধান ফটক'],
+    'Principal\'s Residence': ['Principal\'s Residence', 'অধ্যক্ষের বাসভবন'],
+    'Shaheed Minar': ['Shaheed Minar', 'শহীদ মিনার'],
+    'Others': ['Others', 'অন্যান্য'],
+    'approved': ['Approved', 'অনুমোদিত'],
+    'pending': ['Pending', 'অপেক্ষমাণ'],
+    'contributionsShort': ['Contributions', 'অবদান'],
+    'memberSince': ['Member since {date}', '{date} থেকে সদস্য'],
+    'departmentOf': ['Department of {dept}', '{dept} বিভাগ'],
+    'studentDeveloperBangladesh': ['Student Developer • Bangladesh', 'শিক্ষার্থী ডেভেলপার • বাংলাদেশ'],
+    'developerBioShort': ['Student developer from Bangladesh, combining Botany and Computer Science & Technology to document campus plant diversity and turn the campus into a living botanical classroom.', 'বাংলাদেশের শিক্ষার্থী ডেভেলপার — উদ্ভিদবিজ্ঞান ও কম্পিউটার সায়েন্স অ্যান্ড টেকনোলজির সমন্বয়ে ক্যাম্পাসের উদ্ভিদ বৈচিত্র্য নথিভুক্ত করে ক্যাম্পাসকে জীবন্ত উদ্ভিদবিজ্ঞানের শ্রেণিকক্ষে পরিণত করছেন।'],
+    'explore': ['Explore', 'অন্বেষণ'],
+    'preferences': ['Preferences', 'পছন্দসমূহ'],
+    'appInfo': ['App', 'অ্যাপ'],
+    'refreshSub': ['Sync the latest plants', 'সর্বশেষ গাছ সিঙ্ক করুন'],
+    'nothingHereYet': ['Nothing here yet', 'এখানে এখনো কিছু নেই'],
+    'speciesCount': ['{count} species', '{count}টি প্রজাতি'],
+    'plantsCount': ['{count} mapped plants', '{count}টি ম্যাপ করা গাছ'],
+    'nearestPlant': ['Navigate to nearest plant', 'নিকটতম গাছে পথ দেখান'],
+    'viewProfile': ['View profile', 'প্রোফাইল দেখুন'],
+    'Admin': ['Admin', 'অ্যাডমিন'],
+    'mapType': ['Map type', 'মানচিত্রের ধরন'],
+    'defaultMap': ['Default', 'সাধারণ'],
+    'terrain': ['Terrain', 'ভূখণ্ড'],
+    'labels': ['Labels', 'লেবেল'],
+    'labelsDesc': ['Place and road names on satellite / terrain', 'স্যাটেলাইট / ভূখণ্ডে জায়গা ও রাস্তার নাম'],
+    'mapCredits': ['© OpenStreetMap contributors · Imagery © Esri · Terrain © OpenTopoMap (CC-BY-SA) · Labels © CARTO', '© OpenStreetMap অবদানকারী · ছবি © Esri · ভূখণ্ড © OpenTopoMap (CC-BY-SA) · লেবেল © CARTO'],
+    'yourLocation': ['Your location', 'আপনার অবস্থান'],
+    'campusCentre': ['Campus centre', 'ক্যাম্পাসের কেন্দ্র'],
+    'bestRoute': ['Best route', 'সেরা রুট'],
+    'walkingRoute': ['Walking route', 'হাঁটার রুট'],
+    'calculatingRoute': ['Calculating walking route…', 'হাঁটার রুট হিসাব করা হচ্ছে…'],
+    'start': ['Start', 'শুরু করুন'],
+    'stopNavigation': ['Stop', 'থামান'],
+    'remaining': ['{distance} remaining · about {minutes} min', 'আর {distance} বাকি · প্রায় {minutes} মিনিট'],
+    'arrivedTitle': ['You have arrived', 'আপনি পৌঁছে গেছেন'],
+    'arrivedBody': ['You are within 25 m of {name}. Navigation finished.', 'আপনি {name}-এর ২৫ মিটারের মধ্যে আছেন। নেভিগেশন শেষ হয়েছে।'],
+    'finished': ['Finished', 'শেষ'],
+    'taxonomy': ['Taxonomy', 'শ্রেণিবিন্যাস'],
+    'taxonomySource': ['Classification from GBIF', 'GBIF থেকে শ্রেণিবিন্যাস'],
+    'kingdom': ['Kingdom', 'জগৎ'],
+    'phylum': ['Phylum', 'পর্ব'],
+    'classRank': ['Class', 'শ্রেণি'],
+    'orderRank': ['Order', 'বর্গ'],
+    'genus': ['Genus', 'গণ'],
+    'aboutPlant': ['About', 'পরিচিতি'],
+    'usesSpecial': ['Uses & Special Features', 'ব্যবহার ও বিশেষ বৈশিষ্ট্য'],
+    'specialFeatures': ['Special features', 'বিশেষ বৈশিষ্ট্য'],
+    'sourceLinks': ['Source links', 'তথ্যসূত্রের লিংক'],
+    'contributorPhoto': ['Contributor photo', 'অবদানকারীর ছবি'],
+    'referencePhoto': ['iNaturalist reference', 'iNaturalist রেফারেন্স'],
+    'noContributorPhoto': ['No contributor photo yet', 'এখনো অবদানকারীর ছবি নেই'],
+    'noReferencePhoto': ['No reference photo found', 'রেফারেন্স ছবি পাওয়া যায়নি'],
+    'origin': ['Origin', 'উৎপত্তি'],
+    'cropPhoto': ['Crop photo (4:3)', 'ছবি ক্রপ করুন (4:3)'],
+    'cropCancelled': ['Crop cancelled — photo not added', 'ক্রপ বাতিল — ছবি যোগ করা হয়নি'],
+    'photoTooLarge': ['Photo is still over 1 MB and was not added', 'ছবিটি এখনো ১ MB-এর বেশি, যোগ করা হয়নি'],
+    'rejectionReason': ['Rejection reason', 'বাতিলের কারণ'],
+    'noReasonGiven': ['No reason was given by the admin.', 'অ্যাডমিন কোনো কারণ দেননি।'],
+    'rejectedHiddenNote': ['Rejected items are shown for 30 days, then hidden.', 'বাতিল আইটেম ৩০ দিন দেখানো হয়, তারপর লুকানো হয়।'],
+    'viewDetails': ['View details', 'বিস্তারিত দেখুন'],
   };
 }
 
@@ -288,7 +619,7 @@ class AppData {
 
   L get l => L(lang);
   int get attentionCount =>
-      myPlants.where((p) => p.isNeedAttention || p.isRejected).length +
+      myPlants.where((p) => p.isNeedAttention || (p.isRejected && !isRejectedExpired(p))).length +
       myReports
           .where((r) =>
               r.status == PlantStatus.needAttention ||
@@ -301,11 +632,43 @@ void snack(BuildContext context, String message) {
       .showSnackBar(SnackBar(content: Text(message)));
 }
 
-Future<void> openLink(BuildContext context, String url) async {
+Future<void> openLink(BuildContext context, String url,
+    {int lang = 0}) async {
   final uri = Uri.tryParse(url);
   if (uri == null) return;
   final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
-  if (!ok && context.mounted) snack(context, 'Could not open link');
+  if (!ok && context.mounted) snack(context, L(lang).t('couldNotOpenLink'));
+}
+
+/// Smooth fade + slight slide for every pushed page (~350 ms feel
+/// via easeOutCubic; route duration is MaterialPageRoute's).
+class _FadeSlidePageTransitionsBuilder extends PageTransitionsBuilder {
+  const _FadeSlidePageTransitionsBuilder();
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    final curved = CurvedAnimation(
+      parent: animation,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+    return FadeTransition(
+      opacity: curved,
+      child: SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(0.04, 0.015),
+          end: Offset.zero,
+        ).animate(curved),
+        child: child,
+      ),
+    );
+  }
 }
 
 class FloraApp extends StatefulWidget {
@@ -314,10 +677,28 @@ class FloraApp extends StatefulWidget {
   State<FloraApp> createState() => _FloraAppState();
 }
 
+enum _UpdateState { checking, latest, available, unknown }
+
+class _UpdateInfo {
+  final String version;
+  final String downloadUrl;
+  final String notes;
+  final int? sizeBytes;
+  const _UpdateInfo(this.version, this.downloadUrl,
+      {this.notes = '', this.sizeBytes});
+
+  String? get sizeMb => sizeBytes == null
+      ? null
+      : (sizeBytes! / (1024 * 1024)).toStringAsFixed(1);
+}
+
 class _FloraAppState extends State<FloraApp> {
   final PlantRepository _repo = PlantRepository();
+  final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
   bool _loading = true;
-  String _loadStatus = 'Loading your campus…';
+  String _loadStatus = 'loadingCampus';
+  _UpdateState _updateState = _UpdateState.checking;
+  _UpdateInfo? _updateInfo;
   bool _campusSelected = false;
   bool _authSkipped = false;
   int _lang = 0;
@@ -371,7 +752,7 @@ class _FloraAppState extends State<FloraApp> {
         (s) => s.id == p.speciesId,
         orElse: () => Species(
           id: p.speciesId,
-          englishName: 'Unknown species',
+          englishName: L(_lang).t('unknownSpecies'),
           banglaName: '',
           scientificName: '',
           family: '—',
@@ -392,11 +773,24 @@ class _FloraAppState extends State<FloraApp> {
 
   Future<void> _load() async {
     final started = DateTime.now();
+    // Update check runs in parallel with the welcome preload; any
+    // failure (offline, rate limit, bad payload) is silent.
+    final updateFuture = _checkForUpdate();
+    updateFuture.then((result) {
+      if (mounted && _loading) {
+        setState(() {
+          _updateState = result.state;
+          _updateInfo = result.info;
+        });
+      }
+    });
     void stage(String text) {
-      if (mounted) setState(() => _loadStatus = text);
+      if (mounted) {
+        setState(() => _loadStatus = text);
+      }
     }
 
-    stage('Loading settings…');
+    stage('loadingSettings');
     final prefs = await SharedPreferences.getInstance();
     final cache = await _repo.loadCache();
     final queue = await _repo.loadQueue();
@@ -416,20 +810,177 @@ class _FloraAppState extends State<FloraApp> {
     // Preload live plants, profile/session and queues behind the welcome
     // page. Offline/slow network must not trap the user here: after the
     // timeout we enter with cache/sample data, honestly labelled in-app.
-    stage('Loading plants…');
+    stage('loadingPlantsEllipsis');
     try {
       await _refresh().timeout(const Duration(seconds: 8));
     } catch (_) {
       // Cache/sample fallback already in state.
     }
-    stage('Almost ready…');
+    stage('almostReady');
     final elapsed = DateTime.now().difference(started);
     const minimum = Duration(milliseconds: 1200);
     if (elapsed < minimum) {
       await Future<void>.delayed(minimum - elapsed);
     }
+    // Popup after the welcome preload, before entering the app.
+    // Cancel (or dismissing via Cancel) simply enters the app;
+    // Update downloads the APK asset directly.
+    _UpdateInfo? update;
+    try {
+      final result =
+          await updateFuture.timeout(const Duration(seconds: 4));
+      update = result.info;
+      if (mounted) {
+        setState(() {
+          _updateState = result.state;
+          _updateInfo = result.info;
+        });
+      }
+    } catch (_) {
+      // Timed out: hide the welcome update chip, enter the app.
+      update = null;
+      if (mounted) setState(() => _updateState = _UpdateState.unknown);
+    }
+    if (!mounted) return;
+    if (update != null) {
+      final navContext = _navKey.currentContext;
+      if (navContext != null && navContext.mounted) {
+        final l = L(_lang);
+        final info = update;
+        final notes = info.notes.trim();
+        final goUpdate = await showDialog<bool>(
+          context: navContext,
+          barrierDismissible: false,
+          builder: (dialogContext) => AlertDialog(
+            title: Text(l.t('updateAvailable')),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(l
+                      .t('updateAvailableBody')
+                      .replaceAll('{version}', info.version)),
+                  if (info.sizeMb != null) ...[
+                    const SizedBox(height: 8),
+                    Text(l
+                        .t('apkSize')
+                        .replaceAll('{size}', info.sizeMb!)),
+                  ],
+                  if (notes.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Text(l.t('whatsNew'),
+                        style: const TextStyle(
+                            fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 4),
+                    Text(notes.length > 600
+                        ? '${notes.substring(0, 600)}…'
+                        : notes),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: Text(l.t('cancel')),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: Text(l.t('update')),
+              ),
+            ],
+          ),
+        );
+        if (goUpdate == true) {
+          final uri = Uri.tryParse(info.downloadUrl);
+          if (uri != null) {
+            try {
+              await launchUrl(uri, mode: LaunchMode.externalApplication);
+            } catch (_) {}
+          }
+        }
+      }
+    }
     if (!mounted) return;
     setState(() => _loading = false);
+  }
+
+  /// Latest GitHub release vs [kAppVersion]. State is [latest]
+  /// when up to date, [available] with info when a newer release
+  /// exists, and [unknown] on any failure (offline, rate limit,
+  /// bad payload) so the welcome chip can hide instead of lying.
+  Future<({_UpdateState state, _UpdateInfo? info})>
+      _checkForUpdate() async {
+    const unknown = (state: _UpdateState.unknown, info: null);
+    try {
+      final response = await http.get(
+        Uri.parse(
+            'https://api.github.com/repos/tayhidofficial/campus-flora-explorer/releases/latest'),
+        headers: const {'Accept': 'application/vnd.github+json'},
+      ).timeout(const Duration(seconds: 6));
+      if (response.statusCode != 200) return unknown;
+      final json = jsonDecode(response.body);
+      if (json is! Map<String, dynamic>) return unknown;
+      final tag = (json['tag_name'] as String? ?? '').trim();
+      final version = tag.replaceFirst(RegExp(r'^[vV]'), '');
+      if (version.isEmpty) return unknown;
+      if (!_isNewerVersion(version, kAppVersion)) {
+        return (state: _UpdateState.latest, info: null);
+      }
+      String? downloadUrl;
+      int? sizeBytes;
+      final assets = json['assets'];
+      if (assets is List) {
+        Map<String, dynamic>? apk;
+        for (final asset in assets) {
+          if (asset is! Map<String, dynamic>) continue;
+          final name = asset['name'] as String? ?? '';
+          if (name == 'CampusFloraExplorer.apk') {
+            apk = asset;
+            break;
+          }
+          if (apk == null && name.toLowerCase().endsWith('.apk')) {
+            apk = asset;
+          }
+        }
+        if (apk != null) {
+          downloadUrl = apk['browser_download_url'] as String?;
+          final size = apk['size'];
+          if (size is int) sizeBytes = size;
+        }
+      }
+      downloadUrl ??= json['html_url'] as String?;
+      if (downloadUrl == null || downloadUrl.isEmpty) return unknown;
+      return (
+        state: _UpdateState.available,
+        info: _UpdateInfo(
+          version,
+          downloadUrl,
+          notes: (json['body'] as String? ?? '').trim(),
+          sizeBytes: sizeBytes,
+        ),
+      );
+    } catch (_) {
+      return unknown;
+    }
+  }
+
+  bool _isNewerVersion(String candidate, String current) {
+    List<int> parts(String v) => v
+        .split(RegExp(r'[-+]'))
+        .first
+        .split('.')
+        .map((e) => int.tryParse(e) ?? 0)
+        .toList();
+    final a = parts(candidate);
+    final b = parts(current);
+    for (var i = 0; i < 3; i++) {
+      final av = i < a.length ? a[i] : 0;
+      final bv = i < b.length ? b[i] : 0;
+      if (av != bv) return av > bv;
+    }
+    return false;
   }
 
   Future<void> _refresh() async {
@@ -530,6 +1081,7 @@ class _FloraAppState extends State<FloraApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: _navKey,
       title: 'Campus Flora Explorer',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
@@ -540,131 +1092,424 @@ class _FloraAppState extends State<FloraApp> {
           surface: Colors.white,
         ),
         scaffoldBackgroundColor: kBg,
+        pageTransitionsTheme: const PageTransitionsTheme(
+          builders: {
+            TargetPlatform.android: _FadeSlidePageTransitionsBuilder(),
+            TargetPlatform.iOS: _FadeSlidePageTransitionsBuilder(),
+            TargetPlatform.linux: _FadeSlidePageTransitionsBuilder(),
+            TargetPlatform.macOS: _FadeSlidePageTransitionsBuilder(),
+            TargetPlatform.windows: _FadeSlidePageTransitionsBuilder(),
+          },
+        ),
         appBarTheme: const AppBarTheme(
           backgroundColor: kGreen800,
           foregroundColor: Colors.white,
         ),
       ),
-      home: _loading
-          ? WelcomePage(status: _loadStatus, lang: _lang)
-          : !_campusSelected
-              ? SelectCampusPage(onSelect: () {
-                  setState(() => _campusSelected = true);
-                  _save();
-                })
-              : (!_isSignedIn && !_authSkipped)
-                  ? AuthPage(
-                      data: _data,
-                      onSkip: () {
-                        setState(() => _authSkipped = true);
+      home: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 350),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        transitionBuilder: (child, animation) => FadeTransition(
+          opacity: animation,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0, 0.02),
+              end: Offset.zero,
+            ).animate(animation),
+            child: child,
+          ),
+        ),
+        child: _loading
+            ? KeyedSubtree(
+                key: const ValueKey('welcome'),
+                child: WelcomePage(
+                  status: _loadStatus,
+                  lang: _lang,
+                  updateState: _updateState,
+                  updateVersion: _updateInfo?.version,
+                ),
+              )
+            : !_campusSelected
+                ? KeyedSubtree(
+                    key: const ValueKey('campus'),
+                    child: SelectCampusPage(
+                      lang: _lang,
+                      onSelect: () {
+                        setState(() => _campusSelected = true);
                         _save();
                       },
-                      onDone: () {
-                        setState(() {});
-                        _refresh();
-                      },
-                    )
-                  : MainShell(data: _data),
+                    ),
+                  )
+                : (!_isSignedIn && !_authSkipped)
+                    ? KeyedSubtree(
+                        key: const ValueKey('auth'),
+                        child: AuthPage(
+                          data: _data,
+                          onSkip: () {
+                            setState(() => _authSkipped = true);
+                            _save();
+                          },
+                          onDone: () {
+                            setState(() {});
+                            _refresh();
+                          },
+                        ),
+                      )
+                    : KeyedSubtree(
+                        key: const ValueKey('main'),
+                        child: MainShell(data: _data),
+                      ),
+      ),
     );
   }
 }
 
-/// GPS Camera Pro-style welcome page: shown on every app start while
-/// settings, cache, live plants and the profile/session preload behind it.
+/// Welcome page v25 shown on every app start while settings, cache,
+/// live plants and the profile/session preload behind it.
 class WelcomePage extends StatelessWidget {
-  const WelcomePage({super.key, required this.status, required this.lang});
+  const WelcomePage({
+    super.key,
+    required this.status,
+    required this.lang,
+    this.updateState = _UpdateState.checking,
+    this.updateVersion,
+  });
+
+  /// L key for the current load stage.
   final String status;
   final int lang;
+  final _UpdateState updateState;
+  final String? updateVersion;
 
-  @override
-  Widget build(BuildContext context) {
-    final bn = lang == 1;
-    return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [kGreen800, kGreen700, Color(0xFF2E7D32)],
-          ),
-        ),
-        child: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
-            child: Column(
-              children: [
-                const Spacer(flex: 2),
-                Container(
-                  width: 148,
-                  height: 148,
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(36),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.22),
-                        blurRadius: 24,
-                        offset: const Offset(0, 10),
-                      ),
-                    ],
-                  ),
-                  child: Image.asset('assets/icon/app_icon_1024.png',
-                      fit: BoxFit.contain),
-                ),
-                const SizedBox(height: 28),
-                const Text(
-                  'Campus Flora Explorer',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 30,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.2,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  bn
-                      ? 'সরকারি এডওয়ার্ড কলেজ, পাবনা'
-                      : 'Government Edward College, Pabna',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                      color: Colors.white70, fontSize: 16),
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  bn
-                      ? 'ক্যাম্পাসের প্রতিটি গাছ খুঁজুন, জানুন, পৌঁছান'
-                      : 'Explore, learn and navigate to every campus plant',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                      color: Colors.white60, fontSize: 13.5),
-                ),
-                const Spacer(flex: 2),
-                const SizedBox(
-                  width: 34,
-                  height: 34,
-                  child: CircularProgressIndicator(
-                    color: Colors.white,
-                    strokeWidth: 3,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  status,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white, fontSize: 14),
-                ),
-                const Spacer(),
-                const Text(
-                  'v1.0.0 · Md Tayhid Hasan',
-                  style: TextStyle(color: Colors.white54, fontSize: 12),
-                ),
+  static const _lime = Color(0xFFB6FF7A);
+  static const _shadow = [
+    Shadow(color: Color(0xCC000000), blurRadius: 10, offset: Offset(0, 2)),
+    Shadow(color: Color(0x66000000), blurRadius: 22, offset: Offset(0, 4)),
+  ];
+
+  double get _progress {
+    if (status == 'almostReady') return 0.92;
+    if (status == 'loadingPlantsEllipsis') return 0.67;
+    if (status == 'loadingSettings') return 0.33;
+    return 0.15;
+  }
+
+  Widget _glass({required Widget child, double radius = 28}) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 5, sigmaY: 5),
+        child: Container(
+          decoration: BoxDecoration(
+            color: const Color(0xFF0A3C23).withValues(alpha: 0.28),
+            borderRadius: BorderRadius.circular(radius),
+            border: Border.all(
+                color: Colors.white.withValues(alpha: 0.45), width: 1.5),
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                Colors.white.withValues(alpha: 0.16),
+                Colors.white.withValues(alpha: 0.04),
               ],
             ),
           ),
+          child: child,
         ),
+      ),
+    );
+  }
+
+  Widget _chip(String text, {bool spinning = true, IconData? icon}) {
+    return _glass(
+      radius: 999,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (spinning)
+              const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(
+                    color: Color(0xFFA7F3D0), strokeWidth: 2.2),
+              )
+            else
+              Icon(icon ?? Icons.check_circle,
+                  color: const Color(0xFFA7F3D0), size: 18),
+            const SizedBox(width: 9),
+            Text(text,
+                style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                    shadows: _shadow)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L(lang);
+    final pct = (_progress * 100).round();
+    return Scaffold(
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          Container(color: const Color(0xFF06301B)),
+          Opacity(
+            opacity: 0.70,
+            child: Image.asset('assets/images/welcome_bg.webp',
+                fit: BoxFit.cover),
+          ),
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 18),
+              child: Column(
+                children: [
+                  const Spacer(flex: 2),
+                  Image.asset(
+                    'assets/icon/app_icon_1024.png',
+                    width: 170,
+                    height: 170,
+                    fit: BoxFit.contain,
+                  ),
+                  const SizedBox(height: 14),
+                  RichText(
+                    textAlign: TextAlign.center,
+                    text: const TextSpan(
+                      style: TextStyle(
+                        fontSize: 34,
+                        fontWeight: FontWeight.w900,
+                        height: 1.1,
+                        shadows: _shadow,
+                      ),
+                      children: [
+                        TextSpan(
+                            text: 'Campus ',
+                            style: TextStyle(color: Colors.white)),
+                        TextSpan(
+                            text: 'Flora ', style: TextStyle(color: _lime)),
+                        TextSpan(
+                            text: 'Explorer',
+                            style: TextStyle(color: Colors.white)),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  _glass(
+                    radius: 999,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 22, vertical: 8),
+                      child: Text(
+                        l
+                            .t('version')
+                            .replaceAll('{version}', kAppVersion),
+                        style: const TextStyle(
+                            color: _lime,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            shadows: _shadow),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  RichText(
+                    textAlign: TextAlign.center,
+                    text: TextSpan(
+                      style: const TextStyle(
+                        fontSize: 16.5,
+                        fontWeight: FontWeight.w800,
+                        shadows: _shadow,
+                      ),
+                      children: [
+                        TextSpan(
+                            text: l.t('freeSource'),
+                            style: const TextStyle(color: Colors.white)),
+                        TextSpan(
+                            text: l.t('noAds'),
+                            style: const TextStyle(color: _lime)),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    l.t('welcomeTagline'),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                        shadows: _shadow),
+                  ),
+                  const Spacer(flex: 3),
+                  _glass(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const SizedBox(
+                                width: 26,
+                                height: 26,
+                                child: CircularProgressIndicator(
+                                    color: Color(0xFF67E8F9),
+                                    strokeWidth: 3),
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      l.t('applicationStatus'),
+                                      style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 19.5,
+                                          fontWeight: FontWeight.w900,
+                                          shadows: _shadow),
+                                    ),
+                                    Text(
+                                      l
+                                          .t('versionColon')
+                                          .replaceAll(
+                                              '{version}', kAppVersion),
+                                      style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w700,
+                                          shadows: _shadow),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 16),
+                          AnimatedSwitcher(
+                            duration:
+                                const Duration(milliseconds: 300),
+                            switchInCurve: Curves.easeOutCubic,
+                            switchOutCurve: Curves.easeInCubic,
+                            transitionBuilder: (child, animation) =>
+                                FadeTransition(
+                                    opacity: animation, child: child),
+                            child: switch (updateState) {
+                              _UpdateState.checking => KeyedSubtree(
+                                  key: const ValueKey('checking'),
+                                  child: _chip(l.t('checkingUpdates')),
+                                ),
+                              _UpdateState.latest => KeyedSubtree(
+                                  key: const ValueKey('latest'),
+                                  child: _chip(l.t('latestVersion'),
+                                      spinning: false),
+                                ),
+                              _UpdateState.available => KeyedSubtree(
+                                  key: const ValueKey('available'),
+                                  child: _chip(
+                                    l.t('updateAvailableVersion')
+                                        .replaceAll('{version}',
+                                            updateVersion ?? ''),
+                                    spinning: false,
+                                    icon: Icons.system_update,
+                                  ),
+                                ),
+                              // Unknown (offline/failed): hide chip.
+                              _UpdateState.unknown => const SizedBox
+                                  .shrink(
+                                  key: ValueKey('unknown')),
+                            },
+                          ),
+                          const SizedBox(height: 10),
+                          _chip(l.t(status) == l.t('loadingCampus')
+                              ? l.t('loadingPlants')
+                              : l.t(status)),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 22),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(999),
+                    child: TweenAnimationBuilder<double>(
+                      tween: Tween<double>(begin: 0, end: _progress),
+                      duration: const Duration(milliseconds: 450),
+                      curve: Curves.easeOutCubic,
+                      builder: (context, value, _) =>
+                          LinearProgressIndicator(
+                        value: value,
+                        minHeight: 5,
+                        backgroundColor:
+                            Colors.white.withValues(alpha: 0.35),
+                        valueColor:
+                            const AlwaysStoppedAnimation<Color>(_lime),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    l.t('loadingPct').replaceAll('{pct}', '$pct'),
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w800,
+                        shadows: _shadow),
+                  ),
+                  const Spacer(flex: 2),
+                  Text(
+                    l.t('developedBy'),
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        shadows: _shadow),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Image.asset(
+                        'assets/logos/developer.png',
+                        width: 48,
+                        height: 48,
+                        fit: BoxFit.contain,
+                      ),
+                      const SizedBox(width: 12),
+                      const Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Md Tayhid Hasan',
+                            style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 17.5,
+                                fontWeight: FontWeight.w900,
+                                shadows: _shadow),
+                          ),
+                          Text(
+                            '@tayhidofficial',
+                            style: TextStyle(
+                                color: _lime,
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w800,
+                                shadows: _shadow),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -672,10 +1517,13 @@ class WelcomePage extends StatelessWidget {
 
 class SelectCampusPage extends StatelessWidget {
   final VoidCallback onSelect;
-  const SelectCampusPage({super.key, required this.onSelect});
+  final int lang;
+  const SelectCampusPage(
+      {super.key, required this.onSelect, this.lang = 0});
 
   @override
   Widget build(BuildContext context) {
+    final l = L(lang);
     return Scaffold(
       body: Column(
         children: [
@@ -705,10 +1553,10 @@ class SelectCampusPage extends StatelessWidget {
                         fontWeight: FontWeight.bold,
                         height: 1.15)),
                 const SizedBox(height: 10),
-                const Text(
-                    'Explore, Learn, and Document\nCampus Plant Diversity',
+                Text(l.t('selectCampusTagline'),
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.white70, fontSize: 15)),
+                    style: const TextStyle(
+                        color: Colors.white70, fontSize: 15)),
               ],
             ),
           ),
@@ -718,13 +1566,12 @@ class SelectCampusPage extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Select Your Campus',
-                      style:
-                          TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                  Text(l.t('selectYourCampus'),
+                      style: const TextStyle(
+                          fontSize: 20, fontWeight: FontWeight.bold)),
                   const SizedBox(height: 4),
-                  const Text(
-                      'Shown only on first launch — your choice is remembered.',
-                      style: TextStyle(color: Colors.black54)),
+                  Text(l.t('selectCampusNote'),
+                      style: const TextStyle(color: Colors.black54)),
                   const SizedBox(height: 18),
                   Card(
                     elevation: 2,
@@ -745,10 +1592,11 @@ class SelectCampusPage extends StatelessWidget {
                         child:
                             const Icon(Icons.eco, color: Colors.white, size: 30),
                       ),
-                      title: const Text('Government Edward College',
-                          style: TextStyle(fontWeight: FontWeight.bold)),
-                      subtitle: const Text(
-                          'Pabna, Bangladesh · সরকারি এডওয়ার্ড কলেজ'),
+                      title: Text(l.t('govtEdwardCollege'),
+                          style: const TextStyle(
+                              fontWeight: FontWeight.bold)),
+                      subtitle: Text(
+                          '${l.t('pabnaBangladesh')} · ${L(lang == 1 ? 0 : 1).t('govtEdwardCollege')}'),
                       trailing: const CircleAvatar(
                         radius: 13,
                         backgroundColor: kGreen700,
@@ -758,9 +1606,10 @@ class SelectCampusPage extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 14),
-                  const Center(
-                    child: Text('More campuses coming later',
-                        style: TextStyle(color: Colors.black45, fontSize: 13)),
+                  Center(
+                    child: Text(l.t('moreCampusesLater'),
+                        style: const TextStyle(
+                            color: Colors.black45, fontSize: 13)),
                   ),
                   const Spacer(),
                   SizedBox(
@@ -773,8 +1622,8 @@ class SelectCampusPage extends StatelessWidget {
                             borderRadius: BorderRadius.circular(14)),
                       ),
                       onPressed: onSelect,
-                      child: const Text('Continue →',
-                          style: TextStyle(fontSize: 16)),
+                      child: Text(l.t('continue'),
+                          style: const TextStyle(fontSize: 16)),
                     ),
                   ),
                 ],
@@ -789,25 +1638,27 @@ class SelectCampusPage extends StatelessWidget {
 
 /// Signup email rules: allowed domains only, one name part (>=3
 /// letters) must appear before @, temporary mail blocked.
-String? validateSignupEmail(String email, String fullName) {
+String? validateSignupEmail(String email, String fullName,
+    {int lang = 0}) {
+  final l = L(lang);
   final e = email.trim().toLowerCase();
   final parts = e.split('@');
   if (parts.length != 2 || parts[0].isEmpty || !parts[1].contains('.')) {
-    return 'Enter a valid email address';
+    return l.t('validEmail');
   }
   final domain = parts[1];
   const temp = [
     'tempmail', 'temp-mail', 'mailinator', '10minutemail', 'guerrillamail',
     'yopmail', 'throwaway', 'fakeinbox', 'sharklasers', 'getnada'
   ];
-  if (temp.any(domain.contains)) return 'Temporary email is not allowed';
+  if (temp.any(domain.contains)) return l.t('tempEmailNotAllowed');
   final allowed = domain == 'gmail.com' ||
       domain == 'yahoo.com' ||
       domain.startsWith('yahoo.') ||
       domain.endsWith('.edu') ||
       domain.endsWith('.bd');
   if (!allowed) {
-    return 'Use a Gmail, Yahoo, .edu or .bd email to sign up';
+    return l.t('allowedEmailDomains');
   }
   final local = parts[0].replaceAll(RegExp(r'[^a-z]'), '');
   final nameParts = fullName
@@ -816,7 +1667,7 @@ String? validateSignupEmail(String email, String fullName) {
       .where((p) => p.length >= 3)
       .toList();
   if (nameParts.isNotEmpty && !nameParts.any(local.contains)) {
-    return 'Email should contain part of your full name';
+    return l.t('emailContainsName');
   }
   return null;
 }
@@ -829,11 +1680,13 @@ class ProfileForm extends StatefulWidget {
   final UserProfile? initial;
   final String email;
   final bool emailLocked;
+  final int lang;
   const ProfileForm({
     super.key,
     this.initial,
     this.email = '',
     this.emailLocked = false,
+    this.lang = 0,
   });
   @override
   State<ProfileForm> createState() => ProfileFormState();
@@ -877,13 +1730,15 @@ class ProfileFormState extends State<ProfileForm> {
   }
 
   String? validate({required bool checkEmail}) {
-    if (college.text.trim().length < 3) return 'Enter your college name';
-    if (fullName.text.trim().length < 3) return 'Enter your full name';
+    final l = L(widget.lang);
+    if (college.text.trim().length < 3) return l.t('enterCollege');
+    if (fullName.text.trim().length < 3) return l.t('enterFullName');
     if (departmentRequired(role) && department.text.trim().length < 2) {
-      return 'Enter your department';
+      return l.t('enterDepartment');
     }
     if (checkEmail) {
-      return validateSignupEmail(email.text, fullName.text);
+      return validateSignupEmail(email.text, fullName.text,
+          lang: widget.lang);
     }
     return null;
   }
@@ -908,6 +1763,7 @@ class ProfileFormState extends State<ProfileForm> {
 
   @override
   Widget build(BuildContext context) {
+    final l = L(widget.lang);
     final avatars = avatarsForRole(role);
     if (!avatars.contains(avatar)) avatar = avatars.first;
     return Column(
@@ -915,20 +1771,20 @@ class ProfileFormState extends State<ProfileForm> {
       children: [
         TextField(
             controller: college,
-            decoration: _dec('College name',
-                hint: 'Government Edward College')),
+            decoration: _dec(l.t('collegeName'),
+                hint: l.t('govtEdwardCollege'))),
         const SizedBox(height: 12),
         TextField(
             controller: fullName,
-            decoration: _dec('Full Name', hint: 'e.g. Md Tayhid Hasan')),
+            decoration: _dec(l.t('fullName'), hint: l.t('fullNameHint'))),
         const SizedBox(height: 12),
         TextField(
           controller: department,
           decoration: _dec(
               departmentRequired(role)
-                  ? 'Department'
-                  : 'Department (optional)',
-              hint: 'e.g. Botany'),
+                  ? l.t('department')
+                  : l.t('departmentOptional'),
+              hint: l.t('departmentHint')),
         ),
         const SizedBox(height: 12),
         Row(
@@ -937,9 +1793,10 @@ class ProfileFormState extends State<ProfileForm> {
             Expanded(
               child: DropdownButtonFormField<String>(
                 value: role,
-                decoration: _dec('Role · পরিচয়'),
+                decoration: _dec(l.t('role')),
                 items: kRoles
-                    .map((r) => DropdownMenuItem(value: r, child: Text(r)))
+                    .map((r) =>
+                        DropdownMenuItem(value: r, child: Text(l.t(r))))
                     .toList(),
                 onChanged: (v) => setState(() {
                   role = v ?? role;
@@ -952,10 +1809,10 @@ class ProfileFormState extends State<ProfileForm> {
               Expanded(
                 child: DropdownButtonFormField<String>(
                   value: studentLevel,
-                  decoration: _dec('Level'),
+                  decoration: _dec(l.t('level')),
                   items: kStudentLevels
-                      .map(
-                          (r) => DropdownMenuItem(value: r, child: Text(r)))
+                      .map((r) => DropdownMenuItem(
+                          value: r, child: Text(l.t(r))))
                       .toList(),
                   onChanged: (v) =>
                       setState(() => studentLevel = v ?? studentLevel),
@@ -967,9 +1824,10 @@ class ProfileFormState extends State<ProfileForm> {
         const SizedBox(height: 12),
         DropdownButtonFormField<String>(
           value: gender,
-          decoration: _dec('Gender'),
+          decoration: _dec(l.t('gender')),
           items: kGenders
-              .map((r) => DropdownMenuItem(value: r, child: Text(r)))
+              .map((r) =>
+                  DropdownMenuItem(value: r, child: Text(l.t(r))))
               .toList(),
           onChanged: (v) => setState(() => gender = v ?? gender),
         ),
@@ -978,12 +1836,12 @@ class ProfileFormState extends State<ProfileForm> {
           controller: email,
           enabled: !widget.emailLocked,
           keyboardType: TextInputType.emailAddress,
-          decoration: _dec('Email',
+          decoration: _dec(l.t('email'),
               hint: 'Gmail / Yahoo / .edu / .bd'),
         ),
         const SizedBox(height: 16),
-        const Text('Choose your avatar',
-            style: TextStyle(fontWeight: FontWeight.bold)),
+        Text(l.t('chooseAvatar'),
+            style: const TextStyle(fontWeight: FontWeight.bold)),
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,
@@ -1044,7 +1902,7 @@ class _AuthPageState extends State<AuthPage> {
     } else {
       email = _loginEmail.text.trim().toLowerCase();
       if (!email.contains('@')) {
-        snack(context, 'Enter your email');
+        snack(context, widget.data.l.t('enterEmail'));
         return;
       }
     }
@@ -1062,8 +1920,10 @@ class _AuthPageState extends State<AuthPage> {
     snack(
         context,
         ok
-            ? 'Email code sent to $email'
-            : 'Could not send code. Check email / try again later');
+            ? widget.data.l
+                .t('codeSentToEmail')
+                .replaceAll('{email}', email)
+            : widget.data.l.t('couldNotSendCode'));
   }
 
   Future<void> _verify() async {
@@ -1073,7 +1933,7 @@ class _AuthPageState extends State<AuthPage> {
     if (!ok) {
       if (mounted) {
         setState(() => _busy = false);
-        snack(context, 'Wrong or expired code');
+        snack(context, widget.data.l.t('wrongExpiredCode'));
       }
       return;
     }
@@ -1093,7 +1953,7 @@ class _AuthPageState extends State<AuthPage> {
 
   Future<void> _passwordLogin() async {
     if (!_loginEmail.text.contains('@') || _password.text.isEmpty) {
-      snack(context, 'Enter your email and password');
+      snack(context, widget.data.l.t('enterEmailPassword'));
       return;
     }
     setState(() => _busy = true);
@@ -1105,7 +1965,7 @@ class _AuthPageState extends State<AuthPage> {
       widget.onDone();
       if (Navigator.of(context).canPop()) Navigator.of(context).pop();
     } else {
-      snack(context, 'Sign in failed. Check email and password');
+      snack(context, widget.data.l.t('signInFailed'));
     }
   }
 
@@ -1133,23 +1993,21 @@ class _AuthPageState extends State<AuthPage> {
           ),
           const SizedBox(height: 12),
           Text(
-            _signupMode
-                ? 'Create your profile to add plants and track your contributions. An email code will be emailed — no password needed.'
-                : 'Login with an email code. Your profile and contributions will come back on any phone.',
+            _signupMode ? l.t('signupIntro') : l.t('loginIntro'),
             textAlign: TextAlign.center,
             style: const TextStyle(color: Colors.black54),
           ),
           const SizedBox(height: 18),
           if (!_codeSent) ...[
             if (_signupMode)
-              ProfileForm(key: _formKey)
+              ProfileForm(key: _formKey, lang: widget.data.lang)
             else ...[
               TextField(
                 controller: _loginEmail,
                 keyboardType: TextInputType.emailAddress,
                 onChanged: (_) => setState(() {}),
                 decoration: InputDecoration(
-                  labelText: 'Email',
+                  labelText: l.t('email'),
                   border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(14)),
                 ),
@@ -1160,8 +2018,8 @@ class _AuthPageState extends State<AuthPage> {
                   onPressed: () =>
                       setState(() => _usePassword = !_usePassword),
                   child: Text(_usePassword
-                      ? 'Use email code instead'
-                      : 'Use password instead'),
+                      ? l.t('useEmailCodeInstead')
+                      : l.t('usePasswordInstead')),
                 ),
               ),
               if (_usePassword) ...[
@@ -1169,7 +2027,7 @@ class _AuthPageState extends State<AuthPage> {
                   controller: _password,
                   obscureText: true,
                   decoration: InputDecoration(
-                    labelText: 'Password',
+                    labelText: l.t('password'),
                     border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(14)),
                   ),
@@ -1187,14 +2045,15 @@ class _AuthPageState extends State<AuthPage> {
                     ? null
                     : (!_signupMode && _usePassword ? _passwordLogin : _sendCode),
                 child: Text(_busy
-                    ? 'Please wait…'
+                    ? l.t('pleaseWait')
                     : (!_signupMode && _usePassword
-                        ? 'Sign in'
-                        : 'Send email code')),
+                        ? l.t('signIn')
+                        : l.t('sendEmailCode'))),
               ),
             ),
           ] else ...[
-            Text('Code sent to $_pendingEmail',
+            Text(
+                l.t('codeSentTo').replaceAll('{email}', _pendingEmail),
                 style: const TextStyle(fontWeight: FontWeight.bold)),
             const SizedBox(height: 12),
             TextField(
@@ -1202,7 +2061,7 @@ class _AuthPageState extends State<AuthPage> {
               keyboardType: TextInputType.number,
               maxLength: 8,
               decoration: InputDecoration(
-                labelText: 'Email code',
+                labelText: l.t('emailCode'),
                 border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(14)),
               ),
@@ -1215,12 +2074,12 @@ class _AuthPageState extends State<AuthPage> {
                     backgroundColor: kGreen700,
                     padding: const EdgeInsets.symmetric(vertical: 15)),
                 onPressed: _busy ? null : _verify,
-                child: Text(_busy ? 'Please wait…' : 'Verify & continue'),
+                child: Text(_busy ? l.t('pleaseWait') : l.t('verifyContinue')),
               ),
             ),
             TextButton(
               onPressed: _busy ? null : _sendCode,
-              child: const Text('Resend code'),
+              child: Text(l.t('resendCode')),
             ),
           ],
           const SizedBox(height: 8),
@@ -1229,18 +2088,219 @@ class _AuthPageState extends State<AuthPage> {
               _signupMode = !_signupMode;
               _codeSent = false;
             }),
-            child: Text(_signupMode
-                ? 'Already have an account? Login'
-                : 'New here? Create account'),
+            child: Text(
+                _signupMode ? l.t('alreadyAccount') : l.t('newHere')),
           ),
           if (widget.onSkip != null)
             TextButton(
               onPressed: widget.onSkip,
-              child: Text('${l.t('skip')} — browse only, '
-                  'signup needed to add plants'),
+              child:
+                  Text('${l.t('skip')} — ${l.t('browseOnlySignup')}'),
             ),
         ],
       ),
+    );
+  }
+}
+
+
+/// Species profile image from iNaturalist (via PlantInfoService,
+/// which also checks Wikipedia/GBIF and caches on-device).
+/// Futures are cached in memory per species, so lists never
+/// refetch the same species. While loading only a shimmer/icon
+/// shows — never a demo leaf placeholder.
+class SpeciesImage extends StatefulWidget {
+  final Species species;
+  final int lang;
+  final double? width;
+  final double? height;
+  final BorderRadius borderRadius;
+  final BoxFit fit;
+  const SpeciesImage({
+    super.key,
+    required this.species,
+    required this.lang,
+    this.width,
+    this.height,
+    this.borderRadius = const BorderRadius.all(Radius.circular(14)),
+    this.fit = BoxFit.cover,
+  });
+
+  static final Map<String, Future<String>> _cache = {};
+
+  static Future<String> imageUrl(Species s, int lang) {
+    final key = s.scientificName.trim().toLowerCase();
+    return _cache.putIfAbsent(key, () async {
+      try {
+        final info = await PlantInfoService().fetchInfo(
+          scientificName: s.scientificName,
+          englishName: s.englishName,
+          banglaName: s.banglaName,
+          lang: lang,
+        );
+        return info.inatPhotoUrl;
+      } catch (_) {
+        return '';
+      }
+    });
+  }
+
+  @override
+  State<SpeciesImage> createState() => _SpeciesImageState();
+}
+
+class _SpeciesImageState extends State<SpeciesImage>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _shimmer;
+  late Future<String> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = SpeciesImage.imageUrl(widget.species, widget.lang);
+    _shimmer = AnimationController(
+        vsync: this, duration: const Duration(milliseconds: 1200))
+      ..repeat();
+  }
+
+  @override
+  void didUpdateWidget(SpeciesImage old) {
+    super.didUpdateWidget(old);
+    if (old.species.id != widget.species.id) {
+      _future = SpeciesImage.imageUrl(widget.species, widget.lang);
+    }
+  }
+
+  @override
+  void dispose() {
+    _shimmer.dispose();
+    super.dispose();
+  }
+
+  Widget _shimmerBox() => AnimatedBuilder(
+        animation: _shimmer,
+        builder: (context, _) => Container(
+          width: widget.width,
+          height: widget.height,
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment(-1 + 2 * _shimmer.value, -0.3),
+              end: Alignment(1 + 2 * _shimmer.value, 0.3),
+              colors: const [kGreen100, Colors.white, kGreen100],
+            ),
+          ),
+          child: const Center(
+              child: Icon(Icons.eco_outlined, color: kGreen700, size: 26)),
+        ),
+      );
+
+  Widget _fallback() => Container(
+        width: widget.width,
+        height: widget.height,
+        color: kGreen100,
+        child: const Center(
+            child: Icon(Icons.photo_outlined, color: kGreen700, size: 26)),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: widget.borderRadius,
+      child: SizedBox(
+        width: widget.width,
+        height: widget.height,
+        child: FutureBuilder<String>(
+          future: _future,
+          builder: (context, snap) {
+            if (snap.connectionState != ConnectionState.done) {
+              return _shimmerBox();
+            }
+            final url = snap.data ?? '';
+            if (url.isEmpty) return _fallback();
+            return Image.network(
+              url,
+              width: widget.width,
+              height: widget.height,
+              fit: widget.fit,
+              loadingBuilder: (context, child, progress) =>
+                  progress == null ? child : _shimmerBox(),
+              errorBuilder: (_, __, ___) => _fallback(),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// Profile header photo that rotates daily: seeded by day-of-year,
+/// picked from approved plant observation photos first, then
+/// species API images. Falls back to the welcome background.
+class _DailyProfileHeader extends StatefulWidget {
+  final AppData data;
+  const _DailyProfileHeader({required this.data});
+  @override
+  State<_DailyProfileHeader> createState() => _DailyProfileHeaderState();
+}
+
+class _DailyProfileHeaderState extends State<_DailyProfileHeader> {
+  late final Future<String?> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = _resolve();
+  }
+
+  Future<String?> _resolve() async {
+    final data = widget.data;
+    final photoPlants = data.plants
+        .where((p) => p.isApproved && p.allPhotoPaths.isNotEmpty)
+        .toList()
+      ..sort((a, b) => a.id.compareTo(b.id));
+    final species = [...data.species]
+      ..sort((a, b) => a.englishName.compareTo(b.englishName));
+    final total = photoPlants.length + species.length;
+    if (total == 0) return null;
+    final now = DateTime.now();
+    final dayOfYear = now.difference(DateTime(now.year)).inDays;
+    final idx = dayOfYear % total;
+    try {
+      if (idx < photoPlants.length) {
+        return await data.repo
+            .photoUrl(photoPlants[idx].allPhotoPaths.first);
+      }
+      final url = await SpeciesImage.imageUrl(
+          species[idx - photoPlants.length], data.lang);
+      return url.isEmpty ? null : url;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<String?>(
+      future: _future,
+      builder: (context, snap) {
+        final url = snap.data;
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            if (url != null && url.isNotEmpty)
+              Image.network(url,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => Image.asset(
+                      'assets/images/welcome_bg.webp',
+                      fit: BoxFit.cover))
+            else
+              Image.asset('assets/images/welcome_bg.webp',
+                  fit: BoxFit.cover),
+            // Green overlay 50% (profile-v10).
+            Container(color: kGreen900.withOpacity(0.5)),
+          ],
+        );
+      },
     );
   }
 }
@@ -1257,126 +2317,375 @@ class _ProfilePageState extends State<ProfilePage> {
   bool _editing = false;
   bool _busy = false;
 
+  Future<void> _save() async {
+    final data = widget.data;
+    final err = _formKey.currentState?.validate(checkEmail: false);
+    if (err != null) {
+      snack(context, err);
+      return;
+    }
+    setState(() => _busy = true);
+    final uid = data.repo.currentUserId!;
+    final ok = await data.repo.saveProfile(
+        _formKey.currentState!.buildProfile(uid, data.repo.currentEmail ?? ''));
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      if (ok) _editing = false;
+    });
+    snack(context, ok ? data.l.t('profileSaved') : data.l.t('couldNotSave'));
+    if (ok) data.onAuthChanged();
+  }
+
+  String _collegeText(AppData data) {
+    final college = data.profile?.college.trim() ?? '';
+    if (college.isEmpty || college.contains('Edward')) {
+      return data.l.t('govtEdwardCollegePabna');
+    }
+    return college;
+  }
+
+  String _departmentText(AppData data) {
+    final dept = data.profile?.department.trim() ?? '';
+    if (dept.isEmpty) return '';
+    if (dept.contains('Department') || dept.contains('বিভাগ')) return dept;
+    return data.l.t('departmentOf').replaceAll('{dept}', dept);
+  }
+
+  String _badgeText(AppData data) {
+    final p = data.profile;
+    if (p == null) return '';
+    final detail = p.studentLevel.isNotEmpty
+        ? data.l.t(p.studentLevel)
+        : _departmentText(data);
+    return detail.isEmpty
+        ? data.l.t(p.role)
+        : '${data.l.t(p.role)} • $detail';
+  }
+
+  String? _memberSince(AppData data) {
+    DateTime? joined;
+    try {
+      final created =
+          Supabase.instance.client.auth.currentUser?.createdAt;
+      if (created != null) joined = DateTime.tryParse(created);
+    } catch (_) {
+      // Backend not ready: fall through to earliest submission.
+    }
+    if (joined == null && data.myPlants.isNotEmpty) {
+      final dates = data.myPlants
+          .map((p) => DateTime.tryParse(p.submittedAt))
+          .whereType<DateTime>()
+          .toList()
+        ..sort();
+      if (dates.isNotEmpty) joined = dates.first;
+    }
+    if (joined == null) return null;
+    const monthsEn = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+    ];
+    const monthsBn = [
+      'জানুয়ারি', 'ফেব্রুয়ারি', 'মার্চ', 'এপ্রিল', 'মে', 'জুন',
+      'জুলাই', 'আগস্ট', 'সেপ্টেম্বর', 'অক্টোবর', 'নভেম্বর', 'ডিসেম্বর'
+    ];
+    final month =
+        (data.lang == 1 ? monthsBn : monthsEn)[joined.month - 1];
+    return data.l
+        .t('memberSince')
+        .replaceAll('{date}', '$month ${joined.year}');
+  }
+
+  Widget _statCard(BuildContext context, int value, String label,
+          String? filter) =>
+      Expanded(
+        child: Material(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          elevation: 3,
+          shadowColor: Colors.black26,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => ContributionsPage(
+                    data: widget.data, statusFilter: filter))),
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 4),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: const Color(0xFFDCE8DC)),
+              ),
+              child: Column(
+                children: [
+                  Text('$value',
+                      style: const TextStyle(
+                          fontSize: 26,
+                          fontWeight: FontWeight.bold,
+                          color: kGreen700)),
+                  const SizedBox(height: 2),
+                  Text(label,
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 13, color: Colors.black54)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+  Widget _infoRow(String text) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 9),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              margin: const EdgeInsets.only(top: 5),
+              width: 11,
+              height: 11,
+              decoration: const BoxDecoration(
+                  color: kGreen700, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+                child: Text(text, style: const TextStyle(fontSize: 16))),
+          ],
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final data = widget.data;
     final p = data.profile;
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(data.l.t('profile')),
-        actions: [
-          LangToggle(lang: data.lang, onChanged: data.onLangChange)
-        ],
-      ),
-      body: !data.isSignedIn
-          ? Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text('Login to see your profile'),
-                  const SizedBox(height: 12),
-                  FilledButton(
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => AuthPage(
-                            data: data, onDone: data.onAuthChanged),
-                      ),
-                    ),
-                    child: Text(data.l.t('login')),
+    if (!data.isSignedIn) {
+      return Scaffold(
+        appBar: AppBar(
+          title: Text(data.l.t('profile')),
+          actions: [LangToggle(lang: data.lang, onChanged: data.onLangChange)],
+        ),
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(data.l.t('loginToSeeProfile')),
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        AuthPage(data: data, onDone: data.onAuthChanged),
                   ),
-                ],
+                ),
+                child: Text(data.l.t('login')),
               ),
-            )
-          : ListView(
-              padding: const EdgeInsets.all(20),
+            ],
+          ),
+        ),
+      );
+    }
+    if (_editing) {
+      return Scaffold(
+        appBar: AppBar(
+          title: Text(data.l.t('editProfile')),
+          actions: [LangToggle(lang: data.lang, onChanged: data.onLangChange)],
+        ),
+        body: ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            ProfileForm(
+              key: _formKey,
+              lang: data.lang,
+              initial: p,
+              email: data.repo.currentEmail ?? '',
+              emailLocked: true,
+            ),
+            const SizedBox(height: 18),
+            FilledButton(
+              onPressed: _busy ? null : _save,
+              child: Text(data.l.t('saveProfile')),
+            ),
+          ],
+        ),
+      );
+    }
+    final approved =
+        data.myPlants.where((plant) => plant.isApproved).length;
+    final pending = data.myPlants.where((plant) => plant.isPending).length;
+    final memberSince = _memberSince(data);
+    final genderLevel = [
+      if (p != null && p.gender.isNotEmpty) data.l.t(p.gender),
+      if (p != null && p.studentLevel.isNotEmpty)
+        data.l.t(p.studentLevel),
+    ].join(' • ');
+    return Scaffold(
+      body: ListView(
+        padding: EdgeInsets.zero,
+        children: [
+          // Header (profile-v10): daily observation photo, green
+          // overlay 50%, emoji avatar, name, role • level badge,
+          // stat cards overlapping the header bottom.
+          Stack(
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(bottom: 38),
+                child: SizedBox(
+                  height: 312,
+                  width: double.infinity,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      _DailyProfileHeader(data: data),
+                      SafeArea(
+                        bottom: false,
+                        child: Column(
+                          children: [
+                            Row(
+                              children: [
+                                IconButton(
+                                  icon: const Icon(Icons.arrow_back,
+                                      color: Colors.white),
+                                  onPressed: () =>
+                                      Navigator.of(context).maybePop(),
+                                ),
+                                const Spacer(),
+                                LangToggle(
+                                    lang: data.lang,
+                                    onChanged: data.onLangChange),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Container(
+                              padding: const EdgeInsets.all(4),
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: Colors.white,
+                                boxShadow: [
+                                  BoxShadow(
+                                      color: Colors.black.withOpacity(0.25),
+                                      blurRadius: 10)
+                                ],
+                              ),
+                              child: CircleAvatar(
+                                radius: 42,
+                                backgroundColor: const Color(0xFFE7F6E9),
+                                child: Text(p?.avatar ?? '🌱',
+                                    style: const TextStyle(fontSize: 42)),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 24),
+                              child: Text(
+                                p?.fullName.isNotEmpty == true
+                                    ? p!.fullName
+                                    : (data.repo.currentEmail ?? ''),
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 26,
+                                    fontWeight: FontWeight.bold,
+                                    shadows: [
+                                      Shadow(
+                                          color: Colors.black45,
+                                          blurRadius: 6)
+                                    ]),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            if (_badgeText(data).isNotEmpty)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 16, vertical: 6),
+                                decoration: BoxDecoration(
+                                  color: kGreen900.withOpacity(0.65),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(_badgeText(data),
+                                    style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w600)),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: 0,
+                child: Row(
+                  children: [
+                    _statCard(context, data.myPlants.length,
+                        data.l.t('contributionsShort'), null),
+                    const SizedBox(width: 12),
+                    _statCard(
+                        context, approved, data.l.t('approved'), 'approved'),
+                    const SizedBox(width: 12),
+                    _statCard(
+                        context, pending, data.l.t('pending'), 'pending'),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(28, 22, 28, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Center(
-                  child: CircleAvatar(
-                    radius: 42,
-                    backgroundColor: kGreen100,
-                    child: Text(p?.avatar ?? '🌱',
-                        style: const TextStyle(fontSize: 40)),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                if (!_editing) ...[
-                  Text(p?.fullName.isNotEmpty == true
-                          ? p!.fullName
-                          : (data.repo.currentEmail ?? ''),
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                          fontSize: 20, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 6),
-                  Text(
-                    [
-                      if (p != null) p.college,
-                      if (p != null && p.department.isNotEmpty) p.department,
-                      if (p != null)
-                        p.role +
-                            (p.studentLevel.isEmpty
-                                ? ''
-                                : ' · ${p.studentLevel}'),
-                      if (p != null && p.gender.isNotEmpty) p.gender,
-                      data.repo.currentEmail ?? '',
-                    ].join('\n'),
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: Colors.black54),
-                  ),
-                  const SizedBox(height: 18),
-                  FilledButton.icon(
-                    onPressed: () => setState(() => _editing = true),
-                    icon: const Icon(Icons.edit),
-                    label: Text(p == null
-                        ? 'Complete profile'
-                        : 'Edit profile'),
-                  ),
-                ] else ...[
-                  ProfileForm(
-                    key: _formKey,
-                    initial: p,
-                    email: data.repo.currentEmail ?? '',
-                    emailLocked: true,
-                  ),
-                  const SizedBox(height: 18),
-                  FilledButton(
-                    onPressed: _busy
-                        ? null
-                        : () async {
-                            final err = _formKey.currentState
-                                ?.validate(checkEmail: false);
-                            if (err != null) {
-                              snack(context, err);
-                              return;
-                            }
-                            setState(() => _busy = true);
-                            final uid = data.repo.currentUserId!;
-                            final ok = await data.repo.saveProfile(
-                                _formKey.currentState!.buildProfile(
-                                    uid, data.repo.currentEmail ?? ''));
-                            if (!context.mounted) return;
-                            setState(() {
-                              _busy = false;
-                              if (ok) _editing = false;
-                            });
-                            snack(context,
-                                ok ? 'Profile saved' : 'Could not save');
-                            if (ok) data.onAuthChanged();
-                          },
-                    child: const Text('Save profile'),
-                  ),
-                ],
-                const SizedBox(height: 24),
-                OutlinedButton.icon(
-                  onPressed: () async {
-                    await data.repo.signOut();
-                    data.onAuthChanged();
-                    if (context.mounted) Navigator.of(context).pop();
-                  },
-                  icon: const Icon(Icons.logout),
-                  label: Text(data.l.t('logout')),
-                ),
+                _infoRow(_collegeText(data)),
+                if (_departmentText(data).isNotEmpty)
+                  _infoRow(_departmentText(data)),
+                if ((data.repo.currentEmail ?? '').isNotEmpty)
+                  _infoRow(data.repo.currentEmail!),
+                if (genderLevel.isNotEmpty) _infoRow(genderLevel),
+                if (memberSince != null) _infoRow(memberSince),
               ],
             ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 18, 24, 0),
+            child: FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: kGreen700,
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(999)),
+                textStyle: const TextStyle(
+                    fontSize: 17, fontWeight: FontWeight.bold),
+              ),
+              onPressed: () => setState(() => _editing = true),
+              child: Text(p == null
+                  ? data.l.t('completeProfile')
+                  : data.l.t('editProfile')),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 12, 24, 32),
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(999)),
+              ),
+              onPressed: () async {
+                await data.repo.signOut();
+                data.onAuthChanged();
+                if (context.mounted) Navigator.of(context).pop();
+              },
+              icon: const Icon(Icons.logout),
+              label: Text(data.l.t('logout')),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1416,7 +2725,25 @@ class _MainShellState extends State<MainShell> {
       MorePage(data: data),
     ];
     return Scaffold(
-      body: IndexedStack(index: _tab, children: pages),
+      body: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 300),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        transitionBuilder: (child, animation) => FadeTransition(
+          opacity: animation,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0.03, 0),
+              end: Offset.zero,
+            ).animate(animation),
+            child: child,
+          ),
+        ),
+        child: KeyedSubtree(
+          key: ValueKey<int>(_tab),
+          child: pages[_tab],
+        ),
+      ),
       floatingActionButton: FloatingActionButton(
         backgroundColor: kGreen700,
         foregroundColor: Colors.white,
@@ -1427,15 +2754,17 @@ class _MainShellState extends State<MainShell> {
       bottomNavigationBar: BottomAppBar(
         shape: const CircularNotchedRectangle(),
         notchMargin: 8,
+        // Equal Expanded slots either side of the centred +
+        // button, so Home-Map spacing == Contributions-More.
         child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceAround,
           children: [
-            _navItem(0, Icons.home, l.t('home')),
-            _navItem(1, Icons.map, l.t('map')),
-            const SizedBox(width: 48),
-            _navItem(2, Icons.eco, l.t('contributions'),
-                badge: data.attentionCount),
-            _navItem(3, Icons.more_horiz, l.t('more')),
+            Expanded(child: _navItem(0, Icons.home, l.t('home'))),
+            Expanded(child: _navItem(1, Icons.map, l.t('map'))),
+            const SizedBox(width: 56),
+            Expanded(
+                child: _navItem(2, Icons.eco, l.t('contributionsShort'),
+                    badge: data.attentionCount)),
+            Expanded(child: _navItem(3, Icons.more_horiz, l.t('more'))),
           ],
         ),
       ),
@@ -1447,8 +2776,10 @@ class _MainShellState extends State<MainShell> {
     final color = selected ? kGreen700 : Colors.black54;
     return InkWell(
       onTap: () => setState(() => _tab = index),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOutCubic,
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -1457,10 +2788,14 @@ class _MainShellState extends State<MainShell> {
               label: Text('$badge'),
               child: Icon(icon, color: color),
             ),
+            const SizedBox(height: 2),
             Text(label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
                 style: TextStyle(
                     color: color,
-                    fontSize: 11,
+                    fontSize: 10.5,
                     fontWeight:
                         selected ? FontWeight.bold : FontWeight.normal)),
           ],
@@ -1485,19 +2820,21 @@ class HomePage extends StatelessWidget {
     final families =
         data.species.map((s) => s.family).toSet().length;
     final sourceText = switch (data.dataSource) {
-      DataSource.online => 'Live data from the online database',
-      DataSource.cache => 'Offline — showing last cached online data',
-      DataSource.sampleOnly => 'Sample seed data — field data coming',
+      DataSource.online => l.t('liveData'),
+      DataSource.cache => l.t('offlineCached'),
+      DataSource.sampleOnly => l.t('sampleSeedComing'),
     };
     return Scaffold(
       appBar: AppBar(
-        title: const Column(
+        title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Campus Flora Explorer',
-                style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
-            Text('Government Edward College, Pabna',
-                style: TextStyle(fontSize: 12, color: Colors.white70)),
+            const Text('Campus Flora Explorer',
+                style:
+                    TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+            Text(l.t('govtEdwardCollegePabna'),
+                style:
+                    const TextStyle(fontSize: 12, color: Colors.white70)),
           ],
         ),
         actions: [
@@ -1521,74 +2858,161 @@ class HomePage extends StatelessWidget {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            // Hero card: gradient + pattern + supplied icon motif.
-            // A real Edward College photo will replace the motif when
-            // Tawhid supplies his own photo (no copyrighted web photo).
-            Container(
-              height: 168,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(24),
-                gradient: const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [Color(0xFF7FC98F), kGreen800, kGreen900],
-                ),
-              ),
-              child: Stack(
-                children: [
-                  Positioned(
-                    right: -30,
-                    top: -40,
-                    child: CircleAvatar(
-                        radius: 80,
-                        backgroundColor: Colors.white.withOpacity(0.12)),
-                  ),
-                  Positioned(
-                    right: 70,
-                    bottom: -50,
-                    child: CircleAvatar(
-                        radius: 60,
-                        backgroundColor: Colors.white.withOpacity(0.10)),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Row(
+            // Hero card: campus photo background, green overlay,
+            // college Bangla name fully visible (wraps, never cut),
+            // liquid-glass stat cards overlapping the hero bottom.
+            Stack(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 40),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(26),
+                    child: Stack(
                       children: [
-                        const Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Text('Explore your green campus',
-                                  style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 24,
-                                      fontWeight: FontWeight.bold)),
-                              SizedBox(height: 6),
-                              Text(
-                                  'Map, search and navigate to every plant',
-                                  style: TextStyle(color: Colors.white70)),
-                              SizedBox(height: 6),
-                              Text('সরকারি এডওয়ার্ড কলেজ, পাবনা',
-                                  style: TextStyle(
-                                      color: Colors.white,
-                                      fontWeight: FontWeight.w600)),
-                            ],
+                        Positioned.fill(
+                          child: Image.asset(
+                              'assets/images/welcome_bg.webp',
+                              fit: BoxFit.cover),
+                        ),
+                        Positioned.fill(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [
+                                  kGreen900.withOpacity(0.62),
+                                  kGreen800.withOpacity(0.82),
+                                  kGreen900.withOpacity(0.94),
+                                ],
+                              ),
+                            ),
                           ),
                         ),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(18),
-                          child: Image.asset(
-                              'assets/icon/app_icon_1024.png',
-                              width: 92,
-                              height: 92,
-                              fit: BoxFit.cover),
+                        Positioned(
+                          right: -34,
+                          top: -44,
+                          child: CircleAvatar(
+                              radius: 82,
+                              backgroundColor:
+                                  Colors.white.withOpacity(0.10)),
+                        ),
+                        Positioned(
+                          right: 76,
+                          bottom: -56,
+                          child: CircleAvatar(
+                              radius: 60,
+                              backgroundColor:
+                                  Colors.white.withOpacity(0.08)),
+                        ),
+                        Padding(
+                          padding:
+                              const EdgeInsets.fromLTRB(20, 20, 20, 58),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.start,
+                                  children: [
+                                    Text(l.t('exploreGreenCampus'),
+                                        softWrap: true,
+                                        style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 23,
+                                            height: 1.2,
+                                            fontWeight: FontWeight.bold)),
+                                    const SizedBox(height: 8),
+                                    // Bangla college name, always
+                                    // fully visible: wraps to a
+                                    // second line instead of cutting.
+                                    const Text(
+                                        'সরকারি এডওয়ার্ড কলেজ, পাবনা',
+                                        softWrap: true,
+                                        style: TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 19,
+                                            height: 1.35,
+                                            fontWeight: FontWeight.w700)),
+                                    const SizedBox(height: 3),
+                                    const Text(
+                                        'Government Edward College, Pabna',
+                                        softWrap: true,
+                                        style: TextStyle(
+                                            color: Colors.white70,
+                                            fontSize: 13,
+                                            height: 1.3)),
+                                    const SizedBox(height: 8),
+                                    Text(l.t('mapSearchNavigate'),
+                                        softWrap: true,
+                                        style: const TextStyle(
+                                            color: Colors.white70,
+                                            fontSize: 13,
+                                            height: 1.35)),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Container(
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(18),
+                                  border: Border.all(
+                                      color: Colors.white.withOpacity(0.55),
+                                      width: 1.5),
+                                ),
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(17),
+                                  child: Image.asset(
+                                      'assets/icon/app_icon_1024.png',
+                                      width: 76,
+                                      height: 76,
+                                      fit: BoxFit.cover),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ],
                     ),
                   ),
-                ],
-              ),
+                ),
+                Positioned(
+                  left: 2,
+                  right: 2,
+                  bottom: 0,
+                  child: Row(
+                    children: [
+                      _stat(context, '${data.species.length}',
+                          l.t('species'),
+                          () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                  builder: (_) =>
+                                      SpeciesListPage(data: data)))),
+                      _stat(context, '${data.plants.length}',
+                          l.t('plants'),
+                          () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                  builder: (_) => PlantListPage(
+                                      data: data,
+                                      title: l.t('plants'))))),
+                      _stat(context, '$families', l.t('families'),
+                          () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                  builder: (_) =>
+                                      FamilyListPage(data: data)))),
+                      _stat(context, '${flowering.length}',
+                          l.t('floweringNow'),
+                          () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                  builder: (_) => PlantListPage(
+                                      data: data,
+                                      title: l.t('floweringNow'),
+                                      plantsOverride: flowering)))),
+                    ],
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 12),
             Row(
@@ -1602,16 +3026,10 @@ class HomePage extends StatelessWidget {
                 const SizedBox(width: 6),
                 Expanded(child: Text(sourceText)),
                 if (data.queuedCount > 0)
-                  Chip(label: Text('${data.queuedCount} waiting to sync')),
-              ],
-            ),
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                _stat('${data.species.length}', l.t('species')),
-                _stat('${data.plants.length}', l.t('plants')),
-                _stat('$families', l.t('families')),
-                _stat('${flowering.length}', l.t('floweringNow')),
+                  Chip(
+                      label: Text(l
+                          .t('waitingToSync')
+                          .replaceAll('{count}', '${data.queuedCount}'))),
               ],
             ),
             const SizedBox(height: 14),
@@ -1674,21 +3092,49 @@ class HomePage extends StatelessWidget {
     );
   }
 
-  Widget _stat(String value, String label) => Expanded(
-        child: Card(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 4),
-            child: Column(
-              children: [
-                Text(value,
-                    style: const TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.bold,
-                        color: kGreen700)),
-                Text(label,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 12)),
-              ],
+  /// Liquid-glass stat card: backdrop blur, translucent green
+  /// tint and a light border, sitting over the hero/gradient.
+  Widget _stat(BuildContext context, String value, String label,
+          VoidCallback onTap) =>
+      Expanded(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 3),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: BackdropFilter(
+              filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+              child: Material(
+                color: const Color(0xA6DFF2E2),
+                child: InkWell(
+                  onTap: onTap,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        vertical: 10, horizontal: 2),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                          color: Colors.white.withOpacity(0.65)),
+                    ),
+                    child: Column(
+                      children: [
+                        Text(value,
+                            style: const TextStyle(
+                                fontSize: 22,
+                                fontWeight: FontWeight.bold,
+                                color: kGreen900)),
+                        Text(label,
+                            textAlign: TextAlign.center,
+                            maxLines: 2,
+                            style: const TextStyle(
+                                fontSize: 10.5,
+                                height: 1.15,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.black87)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
         ),
@@ -1708,15 +3154,13 @@ class HomePage extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Container(
+            SpeciesImage(
+              species: s,
+              lang: data.lang,
+              width: width,
               height: 82,
-              decoration: BoxDecoration(
-                color: habitColor(s.habit),
-                borderRadius:
-                    const BorderRadius.vertical(top: Radius.circular(18)),
-              ),
-              child: const Center(
-                  child: Icon(Icons.eco, color: Colors.white, size: 36)),
+              borderRadius:
+                  const BorderRadius.vertical(top: Radius.circular(18)),
             ),
             Padding(
               padding: const EdgeInsets.all(10),
@@ -1751,13 +3195,11 @@ class HomePage extends StatelessWidget {
     final d = haversineMeters(campusLat, campusLng, p.lat, p.lng);
     return Card(
       child: ListTile(
-        leading: CircleAvatar(
-          backgroundColor: habitColor(s.habit),
-          child: const Icon(Icons.eco, color: Colors.white),
-        ),
+        leading: SpeciesImage(
+            species: s, lang: data.lang, width: 52, height: 52),
         title: Text('${s.englishName} · ${s.banglaName}'),
         subtitle: Text(
-            '${p.landmark} · ${formatDistance(d)}${p.sample ? ' · ${data.l.t('sampleData')}' : ''}'),
+            '${data.l.t(p.landmark)} · ${formatDistance(d)}${p.sample ? ' · ${data.l.t('sampleData')}' : ''}'),
         trailing: const Icon(Icons.chevron_right),
         onTap: () => Navigator.of(context).push(MaterialPageRoute(
             builder: (_) => PlantDetailsPage(data: data, plant: p))),
@@ -1766,9 +3208,120 @@ class HomePage extends StatelessWidget {
   }
 }
 
+/// Approved observation photo for a plant (signed URL, cached so map
+/// pins / cards / details do not re-sign on every rebuild; refreshed
+/// before the 1-hour signed URL expires).
+class PlantUserPhoto extends StatefulWidget {
+  final AppData data;
+  final Plant plant;
+  final double? width;
+  final double? height;
+  final BorderRadius borderRadius;
+  const PlantUserPhoto({
+    super.key,
+    required this.data,
+    required this.plant,
+    this.width,
+    this.height,
+    this.borderRadius = const BorderRadius.all(Radius.circular(14)),
+  });
+
+  static final Map<String, (Future<String?>, DateTime)> _cache = {};
+
+  static Future<String?> urlFor(AppData data, String path) {
+    final hit = _cache[path];
+    if (hit != null &&
+        DateTime.now().difference(hit.$2) < const Duration(minutes: 50)) {
+      return hit.$1;
+    }
+    final future = data.repo.photoUrl(path);
+    _cache[path] = (future, DateTime.now());
+    return future;
+  }
+
+  @override
+  State<PlantUserPhoto> createState() => _PlantUserPhotoState();
+}
+
+class _PlantUserPhotoState extends State<PlantUserPhoto> {
+  Future<String?>? _future;
+
+  String? get _path => widget.plant.allPhotoPaths.isEmpty
+      ? null
+      : widget.plant.allPhotoPaths.first;
+
+  @override
+  void initState() {
+    super.initState();
+    final path = _path;
+    if (path != null) _future = PlantUserPhoto.urlFor(widget.data, path);
+  }
+
+  @override
+  void didUpdateWidget(PlantUserPhoto old) {
+    super.didUpdateWidget(old);
+    if (old.plant.id != widget.plant.id) {
+      final path = _path;
+      _future =
+          path == null ? null : PlantUserPhoto.urlFor(widget.data, path);
+    }
+  }
+
+  Widget _fallback() => Container(
+        width: widget.width,
+        height: widget.height,
+        color: kGreen100,
+        child: const Center(
+            child: Icon(Icons.photo_outlined, color: kGreen700, size: 26)),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: widget.borderRadius,
+      child: SizedBox(
+        width: widget.width,
+        height: widget.height,
+        child: _future == null
+            ? _fallback()
+            : FutureBuilder<String?>(
+                future: _future,
+                builder: (context, snap) {
+                  final url = snap.data;
+                  if (url == null || url.isEmpty) return _fallback();
+                  return Image.network(
+                    url,
+                    width: widget.width,
+                    height: widget.height,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => _fallback(),
+                  );
+                },
+              ),
+      ),
+    );
+  }
+}
+
+enum _MapType { standard, satellite, terrain }
+
+class _RouteResult {
+  final List<LatLng> points;
+  final double distanceM;
+  final double durationS;
+  final bool fallback;
+  const _RouteResult(
+      this.points, this.distanceM, this.durationS, this.fallback);
+}
+
 class MapPage extends StatefulWidget {
   final AppData data;
-  const MapPage({super.key, required this.data});
+
+  /// When set (e.g. navigate icon in Plant Database), the map
+  /// opens with walking directions from my location to the
+  /// nearest plant of this plant's species.
+  final Plant? initialTarget;
+  const MapPage({super.key, required this.data, this.initialTarget});
   @override
   State<MapPage> createState() => _MapPageState();
 }
@@ -1776,14 +3329,87 @@ class MapPage extends StatefulWidget {
 class _MapPageState extends State<MapPage> {
   final MapController _controller = MapController();
   final TextEditingController _search = TextEditingController();
-  bool _satellite = false;
+
+  // Map type + labels, persisted so they survive tab switches
+  // (MainShell recreates MapPage) and app restarts. This fixes the
+  // old satellite toggle resetting to the default map.
+  _MapType _mapType = _MapType.standard;
+  bool _labels = true;
+
   String _filter = 'All';
   Plant? _selected;
   LatLng? _myPos;
-  bool _navigating = false;
+
+  // Directions / navigation state.
+  bool _navigating = false; // directions card + route shown
+  bool _navActive = false; // Start pressed: GPS follow running
+  bool _routeLoading = false;
+  bool _routeFallback = false;
+  bool _originIsGps = false;
+  List<LatLng> _routePoints = const [];
+  double _routeDistanceM = 0;
+  double _routeDurationS = 0;
+  double? _remainingM;
+  double? _remainingS;
+  StreamSubscription<Position>? _posSub;
+  bool _arrivedShown = false;
+  DateTime _lastReroute = DateTime.fromMillisecondsSinceEpoch(0);
+
+  @override
+  void initState() {
+    super.initState();
+    _selected = widget.initialTarget;
+    _navigating = widget.initialTarget != null;
+    _loadMapPrefs();
+    if (widget.initialTarget != null) {
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => _initTarget());
+    }
+  }
+
+  Future<void> _loadMapPrefs() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _mapType = switch (prefs.getString('map_type')) {
+        'satellite' => _MapType.satellite,
+        'terrain' => _MapType.terrain,
+        _ => _MapType.standard,
+      };
+      _labels = prefs.getBool('map_labels') ?? true;
+    });
+  }
+
+  Future<void> _saveMapPrefs() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('map_type', _mapType.name);
+    await prefs.setBool('map_labels', _labels);
+  }
+
+  Future<void> _initTarget() async {
+    final target = widget.initialTarget!;
+    await _locate(move: false);
+    if (!mounted) return;
+    final origin = _myPos ?? const LatLng(campusLat, campusLng);
+    final sameSpecies = widget.data.plants
+        .where((p) => p.speciesId == target.speciesId)
+        .toList();
+    var nearest = target;
+    var best = double.infinity;
+    for (final p in sameSpecies) {
+      final d = haversineMeters(
+          origin.latitude, origin.longitude, p.lat, p.lng);
+      if (d < best) {
+        best = d;
+        nearest = p;
+      }
+    }
+    await _startDirections(nearest);
+  }
 
   @override
   void dispose() {
+    _posSub?.cancel();
     _search.dispose();
     super.dispose();
   }
@@ -1801,11 +3427,12 @@ class _MapPageState extends State<MapPage> {
       return s.englishName.toLowerCase().contains(q) ||
           s.banglaName.contains(q) ||
           s.scientificName.toLowerCase().contains(q) ||
-          p.landmark.toLowerCase().contains(q);
+          p.landmark.toLowerCase().contains(q) ||
+          const L(1).t(p.landmark).contains(q);
     }).toList();
   }
 
-  Future<void> _locate() async {
+  Future<bool> _locate({bool move = true}) async {
     try {
       var perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.denied) {
@@ -1813,16 +3440,481 @@ class _MapPageState extends State<MapPage> {
       }
       if (perm == LocationPermission.denied ||
           perm == LocationPermission.deniedForever) {
-        if (mounted) snack(context, 'Location permission needed');
-        return;
+        if (mounted) {
+          snack(context, widget.data.l.t('locationPermissionNeeded'));
+        }
+        return false;
       }
       final pos = await Geolocator.getCurrentPosition();
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() => _myPos = LatLng(pos.latitude, pos.longitude));
-      _controller.move(_myPos!, 17);
+      if (move) _controller.move(_myPos!, 17);
+      return true;
     } catch (_) {
-      if (mounted) snack(context, 'Could not get GPS location');
+      if (mounted) snack(context, widget.data.l.t('couldNotGetGps'));
+      return false;
     }
+  }
+
+  // ---- Walking route (OSRM foot profile, key-less) ----
+
+  Future<_RouteResult> _fetchRoute(LatLng origin, Plant dest) async {
+    final target = LatLng(dest.lat, dest.lng);
+    try {
+      final uri = Uri.parse(
+          'https://router.project-osrm.org/route/v1/foot/'
+          '${origin.longitude},${origin.latitude};'
+          '${dest.lng},${dest.lat}'
+          '?overview=full&geometries=geojson');
+      final res = await http.get(uri).timeout(const Duration(seconds: 10));
+      if (res.statusCode == 200) {
+        final m = Map<String, dynamic>.from(jsonDecode(res.body) as Map);
+        final routes = (m['routes'] as List?) ?? const [];
+        if (m['code'] == 'Ok' && routes.isNotEmpty) {
+          final route = Map<String, dynamic>.from(routes.first as Map);
+          final coords =
+              ((route['geometry'] as Map?)?['coordinates'] as List?) ??
+                  const [];
+          final points = <LatLng>[origin];
+          for (final c in coords) {
+            final pair = c as List;
+            points.add(LatLng(
+                (pair[1] as num).toDouble(), (pair[0] as num).toDouble()));
+          }
+          points.add(target);
+          if (points.length > 2) {
+            return _RouteResult(
+              points,
+              (route['distance'] as num?)?.toDouble() ?? 0,
+              (route['duration'] as num?)?.toDouble() ?? 0,
+              false,
+            );
+          }
+        }
+      }
+    } catch (_) {
+      // Offline / no walking path mapped: labelled straight line.
+    }
+    final d = haversineMeters(
+        origin.latitude, origin.longitude, dest.lat, dest.lng);
+    return _RouteResult([origin, target], d, d / 1.388, true);
+  }
+
+  Future<void> _startDirections(Plant p) async {
+    await _posSub?.cancel();
+    _posSub = null;
+    if (!mounted) return;
+    setState(() {
+      _selected = p;
+      _navigating = true;
+      _navActive = false;
+      _routeLoading = true;
+      _routePoints = const [];
+      _remainingM = null;
+      _remainingS = null;
+    });
+    if (_myPos == null) await _locate(move: false);
+    if (!mounted || _selected?.id != p.id) return;
+    final origin = _myPos ?? const LatLng(campusLat, campusLng);
+    final route = await _fetchRoute(origin, p);
+    if (!mounted || _selected?.id != p.id) return;
+    setState(() {
+      _originIsGps = _myPos != null;
+      _routePoints = route.points;
+      _routeDistanceM = route.distanceM;
+      _routeDurationS = route.durationS;
+      _routeFallback = route.fallback;
+      _remainingM = route.distanceM;
+      _remainingS = route.durationS;
+      _routeLoading = false;
+    });
+    _fitRoute(route.points);
+  }
+
+  void _fitRoute(List<LatLng> points) {
+    if (points.length < 2) return;
+    try {
+      _controller.fitCamera(CameraFit.bounds(
+        bounds: LatLngBounds.fromPoints(points),
+        padding: const EdgeInsets.fromLTRB(44, 130, 44, 300),
+      ));
+    } catch (_) {
+      // Map not laid out yet; the route is still drawn.
+    }
+  }
+
+  Future<void> _beginNavigation() async {
+    final dest = _selected;
+    if (dest == null || _routeLoading) return;
+    if (_myPos == null) await _locate(move: false);
+    if (!mounted) return;
+    if (_myPos == null) {
+      snack(context, widget.data.l.t('couldNotGetGps'));
+      return;
+    }
+    if (!_originIsGps) {
+      final route = await _fetchRoute(_myPos!, dest);
+      if (!mounted || _selected?.id != dest.id) return;
+      setState(() {
+        _originIsGps = true;
+        _routePoints = route.points;
+        _routeDistanceM = route.distanceM;
+        _routeDurationS = route.durationS;
+        _routeFallback = route.fallback;
+        _remainingM = route.distanceM;
+        _remainingS = route.durationS;
+      });
+    }
+    await _posSub?.cancel();
+    if (!mounted) return;
+    setState(() {
+      _navActive = true;
+      _arrivedShown = false;
+      _lastReroute = DateTime.now();
+    });
+    _posSub = Geolocator.getPositionStream(
+      locationSettings: const LocationSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 5,
+      ),
+    ).listen(
+      _onNavPosition,
+      onError: (_) {
+        if (mounted) snack(context, widget.data.l.t('couldNotGetGps'));
+      },
+    );
+    // Immediate check in case we are already at the plant.
+    final here = _myPos!;
+    _onNavPosition(Position(
+      latitude: here.latitude,
+      longitude: here.longitude,
+      timestamp: DateTime.now(),
+      accuracy: 0,
+      altitude: 0,
+      altitudeAccuracy: 0,
+      heading: 0,
+      headingAccuracy: 0,
+      speed: 0,
+      speedAccuracy: 0,
+    ));
+  }
+
+  double _remainingAlongRoute(LatLng here, Plant dest) {
+    if (_routePoints.length < 3 || _routeFallback) {
+      return haversineMeters(
+          here.latitude, here.longitude, dest.lat, dest.lng);
+    }
+    var nearest = 0;
+    var best = double.infinity;
+    for (var i = 0; i < _routePoints.length; i++) {
+      final d = haversineMeters(here.latitude, here.longitude,
+          _routePoints[i].latitude, _routePoints[i].longitude);
+      if (d < best) {
+        best = d;
+        nearest = i;
+      }
+    }
+    var remaining = best;
+    for (var i = nearest; i < _routePoints.length - 1; i++) {
+      remaining += haversineMeters(
+          _routePoints[i].latitude,
+          _routePoints[i].longitude,
+          _routePoints[i + 1].latitude,
+          _routePoints[i + 1].longitude);
+    }
+    return remaining;
+  }
+
+  void _onNavPosition(Position pos) {
+    final dest = _selected;
+    if (!mounted || dest == null || !_navActive) return;
+    final here = LatLng(pos.latitude, pos.longitude);
+    final toDest =
+        haversineMeters(here.latitude, here.longitude, dest.lat, dest.lng);
+    final remaining = _remainingAlongRoute(here, dest);
+    setState(() {
+      _myPos = here;
+      _remainingM = remaining;
+      _remainingS = (_routeDistanceM > 0 && _routeDurationS > 0)
+          ? _routeDurationS * remaining / _routeDistanceM
+          : remaining / 1.388;
+    });
+    try {
+      _controller.move(
+          here, math.max(_controller.camera.zoom, 17.0));
+    } catch (_) {}
+    if (toDest < 25 && !_arrivedShown) {
+      _arrivedShown = true;
+      _finishNavigation(arrived: true);
+      return;
+    }
+    // Walked well off the route: re-route, at most every 25 s.
+    if (!_routeFallback &&
+        _routePoints.length > 2 &&
+        DateTime.now().difference(_lastReroute) >
+            const Duration(seconds: 25)) {
+      var nearest = double.infinity;
+      for (final pt in _routePoints) {
+        nearest = math.min(
+            nearest,
+            haversineMeters(here.latitude, here.longitude, pt.latitude,
+                pt.longitude));
+      }
+      if (nearest > 75) {
+        _lastReroute = DateTime.now();
+        _reroute(here, dest);
+      }
+    }
+  }
+
+  Future<void> _reroute(LatLng here, Plant dest) async {
+    final route = await _fetchRoute(here, dest);
+    if (!mounted || !_navActive || _selected?.id != dest.id) return;
+    setState(() {
+      _routePoints = route.points;
+      _routeDistanceM = route.distanceM;
+      _routeDurationS = route.durationS;
+      _routeFallback = route.fallback;
+      _remainingM = route.distanceM;
+      _remainingS = route.durationS;
+    });
+  }
+
+  void _stopActive() {
+    _posSub?.cancel();
+    _posSub = null;
+    if (mounted) setState(() => _navActive = false);
+  }
+
+  void _clearSelection() {
+    _posSub?.cancel();
+    _posSub = null;
+    setState(() {
+      _selected = null;
+      _navigating = false;
+      _navActive = false;
+      _routeLoading = false;
+      _routePoints = const [];
+      _remainingM = null;
+      _remainingS = null;
+    });
+  }
+
+  void _finishNavigation({required bool arrived}) {
+    final dest = _selected;
+    _posSub?.cancel();
+    _posSub = null;
+    setState(() {
+      _navActive = false;
+      _navigating = false;
+      _routeLoading = false;
+      _routePoints = const [];
+      _remainingM = null;
+      _remainingS = null;
+    });
+    if (arrived && dest != null && mounted) {
+      final l = widget.data.l;
+      final s = widget.data.speciesOf(dest);
+      showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          icon: const Icon(Icons.check_circle, color: kGreen700, size: 44),
+          title: Text(l.t('arrivedTitle')),
+          content: Text(l
+              .t('arrivedBody')
+              .replaceAll('{name}', '${s.englishName} · ${s.banglaName}')),
+          actions: [
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: kGreen700),
+              onPressed: () => Navigator.of(context).pop(),
+              child: Text(l.t('finished')),
+            ),
+          ],
+        ),
+      );
+    }
+  }
+
+  // ---- Map type sheet (Google-Maps-like) ----
+
+  void _showMapTypeSheet() {
+    final l = widget.data.l;
+    // Real campus tiles (z16) as previews.
+    const options = <(_MapType, String, IconData, String)>[
+      (
+        _MapType.standard,
+        'defaultMap',
+        Icons.map,
+        'https://tile.openstreetmap.org/16/49013/28262.png'
+      ),
+      (
+        _MapType.satellite,
+        'satellite',
+        Icons.satellite_alt,
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/16/28262/49013'
+      ),
+      (
+        _MapType.terrain,
+        'terrain',
+        Icons.terrain,
+        'https://a.tile.opentopomap.org/16/49013/28262.png'
+      ),
+    ];
+    showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setSheet) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(l.t('mapType'),
+                    style: const TextStyle(
+                        fontSize: 18, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    for (final (type, labelKey, icon, thumb) in options)
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.only(right: 10),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(16),
+                            onTap: () {
+                              setState(() => _mapType = type);
+                              setSheet(() {});
+                              _saveMapPrefs();
+                            },
+                            child: Column(
+                              children: [
+                                Container(
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(16),
+                                    border: Border.all(
+                                      color: _mapType == type
+                                          ? kGreen700
+                                          : Colors.black26,
+                                      width: _mapType == type ? 3 : 1,
+                                    ),
+                                  ),
+                                  child: Stack(
+                                    children: [
+                                      ClipRRect(
+                                        borderRadius:
+                                            BorderRadius.circular(13),
+                                        child: Image.network(
+                                          thumb,
+                                          height: 72,
+                                          width: double.infinity,
+                                          fit: BoxFit.cover,
+                                          errorBuilder: (_, __, ___) =>
+                                              Container(
+                                            height: 72,
+                                            color: kGreen100,
+                                            child: Icon(icon,
+                                                color: kGreen700, size: 30),
+                                          ),
+                                        ),
+                                      ),
+                                      if (_mapType == type)
+                                        const Positioned(
+                                          right: 5,
+                                          top: 5,
+                                          child: CircleAvatar(
+                                            radius: 11,
+                                            backgroundColor: kGreen700,
+                                            child: Icon(Icons.check,
+                                                size: 14,
+                                                color: Colors.white),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(l.t(labelKey),
+                                    style: TextStyle(
+                                        fontWeight: _mapType == type
+                                            ? FontWeight.bold
+                                            : FontWeight.normal,
+                                        color: _mapType == type
+                                            ? kGreen700
+                                            : Colors.black87)),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  secondary: const Icon(Icons.label_outline, color: kGreen700),
+                  title: Text(l.t('labels')),
+                  subtitle: Text(l.t('labelsDesc')),
+                  value: _labels,
+                  // The default map already carries its own labels.
+                  onChanged: _mapType == _MapType.standard
+                      ? null
+                      : (v) {
+                          setState(() => _labels = v);
+                          setSheet(() {});
+                          _saveMapPrefs();
+                        },
+                ),
+                Text(l.t('mapCredits'),
+                    style: const TextStyle(
+                        fontSize: 10.5, color: Colors.black54)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  TileLayer _baseLayer() {
+    const ua = 'com.tayhidofficial.campus_flora_explorer';
+    return switch (_mapType) {
+      _MapType.satellite => TileLayer(
+          key: const ValueKey('satellite'),
+          urlTemplate:
+              'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+          userAgentPackageName: ua,
+          maxNativeZoom: 18,
+        ),
+      _MapType.terrain => TileLayer(
+          key: const ValueKey('terrain'),
+          urlTemplate:
+              'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
+          subdomains: const ['a', 'b', 'c'],
+          userAgentPackageName: ua,
+          maxNativeZoom: 17,
+        ),
+      _MapType.standard => TileLayer(
+          key: const ValueKey('standard'),
+          urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+          userAgentPackageName: ua,
+          maxNativeZoom: 19,
+        ),
+    };
+  }
+
+  String get _attribution {
+    final base = switch (_mapType) {
+      _MapType.satellite => 'Imagery © Esri',
+      _MapType.terrain => '© OpenTopoMap (CC-BY-SA)',
+      _MapType.standard => '© OpenStreetMap contributors',
+    };
+    if (_labels && _mapType != _MapType.standard) {
+      return '$base · © OpenStreetMap contributors © CARTO';
+    }
+    return base;
   }
 
   @override
@@ -1837,9 +3929,9 @@ class _MapPageState extends State<MapPage> {
         actions: [
           LangToggle(lang: data.lang, onChanged: data.onLangChange),
           IconButton(
-            icon: Icon(_satellite ? Icons.map : Icons.satellite_alt),
-            tooltip: _satellite ? 'Map' : 'Satellite',
-            onPressed: () => setState(() => _satellite = !_satellite),
+            icon: const Icon(Icons.layers),
+            tooltip: l.t('mapType'),
+            onPressed: _showMapTypeSheet,
           ),
         ],
       ),
@@ -1847,28 +3939,38 @@ class _MapPageState extends State<MapPage> {
         children: [
           FlutterMap(
             mapController: _controller,
-            options: const MapOptions(
-              initialCenter: LatLng(campusLat, campusLng),
+            options: MapOptions(
+              initialCenter: widget.initialTarget == null
+                  ? const LatLng(campusLat, campusLng)
+                  : LatLng(widget.initialTarget!.lat,
+                      widget.initialTarget!.lng),
               initialZoom: 17,
               minZoom: 14,
               maxZoom: 19,
             ),
             children: [
-              TileLayer(
-                urlTemplate: _satellite
-                    ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
-                    : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                userAgentPackageName: 'com.tayhidofficial.campus_flora_explorer',
-              ),
-              if (_navigating && _selected != null)
+              _baseLayer(),
+              if (_labels && _mapType != _MapType.standard)
+                TileLayer(
+                  key: const ValueKey('labels'),
+                  urlTemplate:
+                      'https://{s}.basemaps.cartocdn.com/light_only_labels/{z}/{x}/{y}.png',
+                  subdomains: const ['a', 'b', 'c', 'd'],
+                  userAgentPackageName:
+                      'com.tayhidofficial.campus_flora_explorer',
+                  maxNativeZoom: 19,
+                ),
+              if (_navigating && _routePoints.length > 1)
                 PolylineLayer(polylines: [
                   Polyline(
-                    points: [
-                      origin,
-                      LatLng(_selected!.lat, _selected!.lng)
-                    ],
-                    strokeWidth: 5,
-                    color: kGreen700,
+                    points: _routePoints,
+                    strokeWidth: 9,
+                    color: Colors.white,
+                  ),
+                  Polyline(
+                    points: _routePoints,
+                    strokeWidth: 6,
+                    color: Colors.blue.shade700,
                   ),
                 ]),
               MarkerLayer(
@@ -1878,22 +3980,80 @@ class _MapPageState extends State<MapPage> {
                       point: _myPos!,
                       width: 22,
                       height: 22,
-                      child: const Icon(Icons.my_location,
-                          color: Colors.blue, size: 22),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Colors.blue.shade600,
+                          border:
+                              Border.all(color: Colors.white, width: 3),
+                          boxShadow: const [
+                            BoxShadow(color: Colors.black26, blurRadius: 4)
+                          ],
+                        ),
+                      ),
                     ),
                   ...visible.map((p) {
                     final s = data.speciesOf(p);
+                    final selected = _selected?.id == p.id;
                     return Marker(
                       point: LatLng(p.lat, p.lng),
-                      width: 40,
-                      height: 40,
+                      width: 48,
+                      height: 52,
+                      alignment: Alignment.bottomCenter,
                       child: GestureDetector(
-                        onTap: () => setState(() {
-                          _selected = p;
-                          _navigating = false;
-                        }),
-                        child: Icon(Icons.location_on,
-                            color: habitColor(s.habit), size: 38),
+                        onTap: () {
+                          if (_selected?.id != p.id) {
+                            _posSub?.cancel();
+                            _posSub = null;
+                            setState(() {
+                              _selected = p;
+                              _navigating = false;
+                              _navActive = false;
+                              _routeLoading = false;
+                              _routePoints = const [];
+                            });
+                          }
+                        },
+                        child: Stack(
+                          alignment: Alignment.topCenter,
+                          children: [
+                            Icon(Icons.location_on,
+                                color: selected
+                                    ? Colors.blue.shade700
+                                    : habitColor(s.habit),
+                                size: 48),
+                            Positioned(
+                              top: 5,
+                              child: Container(
+                                width: 30,
+                                height: 30,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                      color: Colors.white, width: 2),
+                                ),
+                                child: p.isApproved &&
+                                        p.allPhotoPaths.isNotEmpty
+                                    ? PlantUserPhoto(
+                                        data: data,
+                                        plant: p,
+                                        width: 30,
+                                        height: 30,
+                                        borderRadius:
+                                            BorderRadius.circular(15),
+                                      )
+                                    : SpeciesImage(
+                                        species: s,
+                                        lang: data.lang,
+                                        width: 30,
+                                        height: 30,
+                                        borderRadius:
+                                            BorderRadius.circular(15),
+                                      ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     );
                   }),
@@ -1945,13 +4105,36 @@ class _MapPageState extends State<MapPage> {
             ),
           ),
           Positioned(
+            left: 10,
+            bottom: _selected == null
+                ? 86
+                : _navigating
+                    ? 336
+                    : 246,
+            child: Container(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: Colors.white70,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(_attribution,
+                  style:
+                      const TextStyle(fontSize: 9, color: Colors.black87)),
+            ),
+          ),
+          Positioned(
             right: 12,
-            bottom: _selected == null ? 90 : 210,
+            bottom: _selected == null
+                ? 90
+                : _navigating
+                    ? 340
+                    : 250,
             child: FloatingActionButton.small(
               heroTag: 'locate',
               backgroundColor: Colors.white,
               foregroundColor: kGreen700,
-              onPressed: _locate,
+              onPressed: () => _locate(),
               child: const Icon(Icons.my_location),
             ),
           ),
@@ -1960,7 +4143,9 @@ class _MapPageState extends State<MapPage> {
               left: 12,
               right: 12,
               bottom: 84,
-              child: _selectedCard(context, _selected!, origin),
+              child: _navigating
+                  ? _directionsCard(context, _selected!)
+                  : _selectedCard(context, _selected!, origin),
             ),
         ],
       ),
@@ -1983,10 +4168,12 @@ class _MapPageState extends State<MapPage> {
           children: [
             Row(
               children: [
-                CircleAvatar(
-                  backgroundColor: habitColor(s.habit),
-                  child: const Icon(Icons.eco, color: Colors.white),
-                ),
+                if (p.isApproved && p.allPhotoPaths.isNotEmpty)
+                  PlantUserPhoto(
+                      data: data, plant: p, width: 52, height: 52)
+                else
+                  SpeciesImage(
+                      species: s, lang: data.lang, width: 52, height: 52),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
@@ -1996,7 +4183,7 @@ class _MapPageState extends State<MapPage> {
                           style:
                               const TextStyle(fontWeight: FontWeight.bold)),
                       Text(
-                          '${p.landmark} · ${formatDistance(d)} · ${walkMinutes(d)} min walk',
+                          '${data.l.t(p.landmark)} · ${formatDistance(d)} · ${walkMinutes(d)} ${data.l.t('minWalk')}',
                           style: const TextStyle(color: Colors.black54)),
                       if (p.creditLabel.isNotEmpty)
                         Text(p.creditLabel,
@@ -2007,20 +4194,10 @@ class _MapPageState extends State<MapPage> {
                 ),
                 IconButton(
                   icon: const Icon(Icons.close),
-                  onPressed: () => setState(() {
-                    _selected = null;
-                    _navigating = false;
-                  }),
+                  onPressed: _clearSelection,
                 ),
               ],
             ),
-            if (_navigating)
-              const Padding(
-                padding: EdgeInsets.only(top: 6),
-                child: Text(
-                    'Straight-line guide (campus walking paths not mapped yet)',
-                    style: TextStyle(fontSize: 12, color: Colors.black54)),
-              ),
             const SizedBox(height: 8),
             Row(
               children: [
@@ -2028,7 +4205,7 @@ class _MapPageState extends State<MapPage> {
                   child: FilledButton.icon(
                     style: FilledButton.styleFrom(
                         backgroundColor: kGreen700),
-                    onPressed: () => setState(() => _navigating = true),
+                    onPressed: () => _startDirections(p),
                     icon: const Icon(Icons.navigation),
                     label: Text(data.l.t('navigate')),
                   ),
@@ -2041,6 +4218,139 @@ class _MapPageState extends State<MapPage> {
                             builder: (_) =>
                                 PlantDetailsPage(data: data, plant: p))),
                     child: Text(data.l.t('details')),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _directionsCard(BuildContext context, Plant p) {
+    final data = widget.data;
+    final l = data.l;
+    final s = data.speciesOf(p);
+    final minutes = math.max(1, (_routeDurationS / 60).round());
+    return Card(
+      elevation: 6,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.circle, size: 14, color: Colors.blue.shade600),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                      l.t(_originIsGps ? 'yourLocation' : 'campusCentre'),
+                      style: const TextStyle(fontSize: 15)),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close),
+                  onPressed: _clearSelection,
+                ),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsets.only(left: 6),
+              child: Container(width: 2, height: 16, color: Colors.black26),
+            ),
+            Row(
+              children: [
+                Icon(Icons.location_on,
+                    size: 20, color: habitColor(s.habit)),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('${s.englishName} · ${s.banglaName}',
+                          style: const TextStyle(
+                              fontSize: 15, fontWeight: FontWeight.bold)),
+                      Text(l.t(p.landmark),
+                          style: const TextStyle(color: Colors.black54)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const Divider(height: 20),
+            if (_routeLoading)
+              Row(
+                children: [
+                  const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: kGreen700)),
+                  const SizedBox(width: 10),
+                  Text(l.t('calculatingRoute')),
+                ],
+              )
+            else ...[
+              Text(
+                '${l.t('bestRoute')} · ${formatDistance(_routeDistanceM)} · $minutes ${l.t('minWalk')}',
+                style: const TextStyle(
+                    fontSize: 15, fontWeight: FontWeight.bold),
+              ),
+              Text(
+                _routeFallback
+                    ? l.t('straightLineGuide')
+                    : l.t('walkingRoute'),
+                style: TextStyle(
+                    fontSize: 12,
+                    color: _routeFallback
+                        ? Colors.orange.shade900
+                        : Colors.black54),
+              ),
+              if (_navActive && _remainingM != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    l
+                        .t('remaining')
+                        .replaceAll(
+                            '{distance}', formatDistance(_remainingM!))
+                        .replaceAll('{minutes}',
+                            '${math.max(1, ((_remainingS ?? 0) / 60).round())}'),
+                    style: const TextStyle(
+                        color: kGreen700, fontWeight: FontWeight.w700),
+                  ),
+                ),
+            ],
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                        backgroundColor:
+                            _navActive ? Colors.red.shade700 : kGreen700),
+                    onPressed: _routeLoading
+                        ? null
+                        : _navActive
+                            ? _stopActive
+                            : _beginNavigation,
+                    icon: Icon(
+                        _navActive ? Icons.stop : Icons.navigation),
+                    label:
+                        Text(l.t(_navActive ? 'stopNavigation' : 'start')),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                            builder: (_) =>
+                                PlantDetailsPage(data: data, plant: p))),
+                    child: Text(l.t('details')),
                   ),
                 ),
               ],
@@ -2146,23 +4456,37 @@ class _PlantDetailsPageState extends State<PlantDetailsPage> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          PlantPhotoStrip(data: data, plant: p),
-          if (p.allPhotoPaths.isNotEmpty) const SizedBox(height: 14),
-          if (_info != null && _info!.inatPhotoUrl.isNotEmpty) ...[
-            ClipRRect(
-              borderRadius: BorderRadius.circular(18),
-              child: Image.network(_info!.inatPhotoUrl,
-                  height: 210, width: double.infinity, fit: BoxFit.cover),
-            ),
-            if (_info!.inatPhotoCredit.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text('Photo: ${_info!.inatPhotoCredit} · iNaturalist',
-                    style:
-                        const TextStyle(fontSize: 11, color: Colors.black54)),
+          if (p.isRejected) ...[
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.red.shade50,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: Colors.red.shade200),
               ),
-            const SizedBox(height: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(l.t('rejectionReason'),
+                      style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: Colors.red.shade800)),
+                  const SizedBox(height: 4),
+                  Text(p.reviewNote.isEmpty
+                      ? l.t('noReasonGiven')
+                      : p.reviewNote),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
           ],
+          _photoCard(context, p, s),
+          if (p.allPhotoPaths.length > 1) ...[
+            const SizedBox(height: 12),
+            PlantPhotoStrip(data: data, plant: p),
+          ],
+          const SizedBox(height: 14),
           Text('${s.englishName} · ${s.banglaName}',
               style:
                   const TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
@@ -2171,6 +4495,12 @@ class _PlantDetailsPageState extends State<PlantDetailsPage> {
                   fontStyle: FontStyle.italic,
                   fontSize: 16,
                   color: Colors.black54)),
+          if (_info != null && _info!.inatCommonName.isNotEmpty)
+            Text(
+                l
+                    .t('inatCommonName')
+                    .replaceAll('{name}', _info!.inatCommonName),
+                style: const TextStyle(fontSize: 13, color: Colors.black54)),
           if (p.sample)
             Padding(
               padding: const EdgeInsets.only(top: 6),
@@ -2178,40 +4508,17 @@ class _PlantDetailsPageState extends State<PlantDetailsPage> {
                   label: Text(l.t('sampleData')),
                   backgroundColor: Colors.orange.shade100),
             ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              _chip(l.t('family'), s.family),
-              _chip(l.t('habit'), s.habit),
-              _chip(l.t('floweringSeason'), s.floweringLabel),
-              _chip(l.t('fruiting'), s.fruiting),
-              _chip(s.native ? l.t('native') : l.t('introduced'), ''),
-              _chip(l.t('location'), p.landmark),
-              _chip(l.t('distance'),
-                  '${formatDistance(d)} · ${walkMinutes(d)} min'),
-              if (p.localName.isNotEmpty) _chip('Local name', p.localName),
-              _chip('Condition', p.condition),
-              if (p.quantityUncountable)
-                _chip('Quantity', 'Many (uncountable)')
-              else if (p.quantity != null)
-                _chip('Quantity', '${p.quantity}'),
-            ],
-          ),
-          const SizedBox(height: 16),
-          if (s.description.isNotEmpty) Text(s.description),
-          if (s.uses.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Text('${l.t('uses')}: ${s.uses}'),
-          ],
-          if (p.notes.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Text('Notes: ${p.notes}'),
-          ],
+          const SizedBox(height: 14),
+          _infoGrid(p, s, d),
+          const SizedBox(height: 18),
+          _taxonomyTree(s),
+          const SizedBox(height: 18),
+          _aboutSection(s),
+          const SizedBox(height: 18),
+          _usesSection(p, s),
           if (p.threats.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Text('Threats: ${p.threats}',
+            const SizedBox(height: 12),
+            Text('${l.t('threats')}: ${p.threats}',
                 style: TextStyle(color: Colors.red.shade700)),
           ],
           if (p.creditLabel.isNotEmpty) ...[
@@ -2221,47 +4528,13 @@ class _PlantDetailsPageState extends State<PlantDetailsPage> {
                     color: kGreen700, fontWeight: FontWeight.w600)),
           ],
           const SizedBox(height: 20),
-          const Text('From authentic sources',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 8),
-          if (_loadingInfo)
-            const LinearProgressIndicator(color: kGreen700)
-          else if (_info == null || _info!.isEmpty)
-            const Text(
-                'Online information could not be loaded (offline?). Local data above still works.')
-          else ...[
-            if (_info!.wikiExtract.isNotEmpty) Text(_info!.wikiExtract),
-            if (_info!.inatCommonName.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Text('iNaturalist common name: ${_info!.inatCommonName}'),
-            ],
-            if (_info!.gbifFamily.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Text(
-                  'GBIF taxonomy: family ${_info!.gbifFamily}${_info!.gbifGenus.isEmpty ? '' : ', genus ${_info!.gbifGenus}'}'),
-            ],
-          ],
-          const SizedBox(height: 14),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              if (_info != null && _info!.wikiUrl.isNotEmpty)
-                _linkChip(context, Icons.menu_book, 'Wikipedia',
-                    _info!.wikiUrl),
-              if (_info != null && _info!.inatUrl.isNotEmpty)
-                _linkChip(context, Icons.photo_camera, 'iNaturalist',
-                    _info!.inatUrl),
-              if (_info != null && _info!.gbifUrl.isNotEmpty)
-                _linkChip(
-                    context, Icons.account_tree, 'GBIF', _info!.gbifUrl),
-              if (_info != null && _info!.powoUrl.isNotEmpty)
-                _linkChip(context, Icons.local_florist, 'POWO (Kew)',
-                    _info!.powoUrl),
-            ],
-          ),
+          Text(l.t('sourceLinks'),
+              style: const TextStyle(
+                  fontSize: 17, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 10),
+          _sourceGrid(context, s),
           const SizedBox(height: 22),
-          if (!p.sample)
+          if (!p.sample && !p.isRejected)
             OutlinedButton.icon(
               onPressed: () async {
                 if (!data.isSignedIn) {
@@ -2273,8 +4546,7 @@ class _PlantDetailsPageState extends State<PlantDetailsPage> {
                 if (!context.mounted) return;
                 final ok = await showReportDialog(context, data, p);
                 if (ok && context.mounted) {
-                  snack(context,
-                      'Report submitted for admin approval');
+                  snack(context, l.t('reportSubmitted'));
                   data.onRefresh();
                 }
               },
@@ -2287,18 +4559,585 @@ class _PlantDetailsPageState extends State<PlantDetailsPage> {
     );
   }
 
-  Widget _chip(String label, String value) => Chip(
-        label: Text(value.isEmpty ? label : '$label: $value'),
-        backgroundColor: kGreen100,
-      );
+  /// 50/50 photo card: left the contributor's (approved observation)
+  /// photo, right the iNaturalist reference photo, each labelled
+  /// with its credit.
+  Widget _photoCard(BuildContext context, Plant p, Species s) {
+    final data = widget.data;
+    final l = data.l;
+    final info = _info;
+    return Card(
+      elevation: 3,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  height: 190,
+                  width: double.infinity,
+                  child: p.allPhotoPaths.isNotEmpty
+                      ? PlantUserPhoto(
+                          data: data,
+                          plant: p,
+                          width: double.infinity,
+                          height: 190,
+                          borderRadius: BorderRadius.zero,
+                        )
+                      : Container(
+                          color: kGreen100,
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const Icon(Icons.photo_outlined,
+                                  color: kGreen700, size: 34),
+                              const SizedBox(height: 6),
+                              Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 8),
+                                child: Text(l.t('noContributorPhoto'),
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                        fontSize: 12, color: Colors.black54)),
+                              ),
+                            ],
+                          ),
+                        ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 7, 6, 9),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(l.t('contributorPhoto'),
+                          style: const TextStyle(
+                              fontSize: 12.5, fontWeight: FontWeight.bold)),
+                      Text(
+                        p.contributorName.isEmpty
+                            ? l.t('sampleData')
+                            : p.creditLabel,
+                        style: const TextStyle(
+                            fontSize: 11, color: Colors.black54),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Container(width: 1, height: 190, color: Colors.white),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  height: 190,
+                  width: double.infinity,
+                  child: _loadingInfo
+                      ? Container(
+                          color: kGreen100,
+                          child: const Center(
+                              child: CircularProgressIndicator(
+                                  color: kGreen700)),
+                        )
+                      : (info != null && info.inatPhotoUrl.isNotEmpty)
+                          ? Image.network(
+                              info.inatPhotoUrl,
+                              height: 190,
+                              width: double.infinity,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => Container(
+                                color: kGreen100,
+                                child: const Center(
+                                    child: Icon(Icons.photo_outlined,
+                                        color: kGreen700, size: 34)),
+                              ),
+                            )
+                          : Container(
+                              color: kGreen100,
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  const Icon(Icons.photo_outlined,
+                                      color: kGreen700, size: 34),
+                                  const SizedBox(height: 6),
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8),
+                                    child: Text(l.t('noReferencePhoto'),
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                            fontSize: 12,
+                                            color: Colors.black54)),
+                                  ),
+                                ],
+                              ),
+                            ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 7, 6, 9),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(l.t('referencePhoto'),
+                          style: const TextStyle(
+                              fontSize: 12.5, fontWeight: FontWeight.bold)),
+                      Text(
+                        (info != null && info.inatPhotoCredit.isNotEmpty)
+                            ? l.t('photoCredit').replaceAll(
+                                '{credit}', info.inatPhotoCredit)
+                            : 'iNaturalist',
+                        style: const TextStyle(
+                            fontSize: 11, color: Colors.black54),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
-  Widget _linkChip(
-          BuildContext context, IconData icon, String label, String url) =>
-      ActionChip(
-        avatar: Icon(icon, size: 18, color: kGreen700),
-        label: Text(label),
-        onPressed: () => openLink(context, url),
-      );
+  Widget _infoGrid(Plant p, Species s, double d) {
+    final l = widget.data.l;
+    final tiles = <(IconData, String, String)>[
+      (Icons.account_tree_outlined, l.t('family'), s.family),
+      (Icons.eco_outlined, l.t('habit'), l.t(s.habit)),
+      (Icons.local_florist_outlined, l.t('floweringSeason'),
+          s.floweringLabel),
+      (Icons.apple_outlined, l.t('fruiting'), s.fruiting),
+      (Icons.public_outlined, l.t('origin'),
+          s.native ? l.t('native') : l.t('introduced')),
+      (Icons.place_outlined, l.t('location'), l.t(p.landmark)),
+      (Icons.directions_walk_outlined, l.t('distance'),
+          '${formatDistance(d)} · ${walkMinutes(d)} ${l.t('min')}'),
+      (Icons.favorite_border, l.t('condition'), l.t(p.condition)),
+      if (p.quantityUncountable)
+        (Icons.numbers_outlined, l.t('quantity'), l.t('manyUncountable'))
+      else if (p.quantity != null)
+        (Icons.numbers_outlined, l.t('quantity'), '${p.quantity}'),
+      if (p.localName.isNotEmpty)
+        (Icons.label_outline, l.t('localName'), p.localName),
+    ];
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: tiles.length,
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 2,
+        mainAxisSpacing: 10,
+        crossAxisSpacing: 10,
+        childAspectRatio: 2.55,
+      ),
+      itemBuilder: (context, i) {
+        final (icon, label, value) = tiles[i];
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          decoration: BoxDecoration(
+            color: kGreen100.withValues(alpha: 0.55),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Row(
+            children: [
+              Icon(icon, color: kGreen700, size: 22),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(label,
+                        style: const TextStyle(
+                            fontSize: 11.5, color: Colors.black54),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis),
+                    Text(value,
+                        style: const TextStyle(
+                            fontSize: 14, fontWeight: FontWeight.w700),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// Kingdom -> Species tree from GBIF classification, falling back
+  /// to the local family/genus/species when GBIF has no match.
+  Widget _taxonomyTree(Species s) {
+    final l = widget.data.l;
+    final info = _info;
+    final genusFallback = s.scientificName.trim().split(' ').first;
+    final ranks = <(String, String, bool)>[
+      (l.t('kingdom'), info?.gbifKingdom ?? '', false),
+      (l.t('phylum'), info?.gbifPhylum ?? '', false),
+      (l.t('classRank'), info?.gbifClass ?? '', false),
+      (l.t('orderRank'), info?.gbifOrder ?? '', false),
+      (
+        l.t('family'),
+        (info != null && info.gbifFamily.isNotEmpty)
+            ? info.gbifFamily
+            : s.family,
+        false
+      ),
+      (
+        l.t('genus'),
+        (info != null && info.gbifGenus.isNotEmpty)
+            ? info.gbifGenus
+            : genusFallback,
+        true
+      ),
+      (
+        l.t('species'),
+        (info != null && info.gbifSpecies.isNotEmpty)
+            ? info.gbifSpecies
+            : s.scientificName,
+        true
+      ),
+    ].where((r) => r.$2.trim().isNotEmpty && r.$2.trim() != '—').toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(l.t('taxonomy'),
+                  style: const TextStyle(
+                      fontSize: 17, fontWeight: FontWeight.bold)),
+            ),
+            if (_loadingInfo)
+              const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                      strokeWidth: 2, color: kGreen700))
+            else if (info != null && info.gbifKingdom.isNotEmpty)
+              Text(l.t('taxonomySource'),
+                  style:
+                      const TextStyle(fontSize: 11.5, color: Colors.black54)),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Card(
+          elevation: 0,
+          color: kGreen100.withValues(alpha: 0.45),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Column(
+              children: [
+                for (var i = 0; i < ranks.length; i++)
+                  Padding(
+                    padding: EdgeInsets.only(
+                        left: i * 16.0, top: 4, bottom: 4),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 9,
+                          height: 9,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: i == ranks.length - 1
+                                ? kGreen700
+                                : Colors.white,
+                            border:
+                                Border.all(color: kGreen700, width: 1.6),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        SizedBox(
+                          width: 78,
+                          child: Text(ranks[i].$1,
+                              style: const TextStyle(
+                                  fontSize: 12.5, color: Colors.black54)),
+                        ),
+                        Expanded(
+                          child: Text(
+                            ranks[i].$2,
+                            style: TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: i == ranks.length - 1
+                                  ? FontWeight.bold
+                                  : FontWeight.w600,
+                              fontStyle: ranks[i].$3
+                                  ? FontStyle.italic
+                                  : FontStyle.normal,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Full Wikipedia intro (or local description) with the species,
+  /// family and key botanical terms highlighted.
+  Widget _aboutSection(Species s) {
+    final l = widget.data.l;
+    final info = _info;
+    final text = (info != null && info.wikiExtract.isNotEmpty)
+        ? info.wikiExtract
+        : s.description;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(l.t('aboutPlant'),
+            style:
+                const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        if (_loadingInfo)
+          const LinearProgressIndicator(color: kGreen700)
+        else if (text.isEmpty)
+          Text(l.t('onlineInfoFailed'))
+        else
+          Text.rich(
+            _highlighted(text, s),
+            style: const TextStyle(fontSize: 15, height: 1.5),
+          ),
+      ],
+    );
+  }
+
+  TextSpan _highlighted(String text, Species s) {
+    final info = _info;
+    final terms = <String>{
+      s.scientificName,
+      s.englishName,
+      s.banglaName,
+      s.family,
+      if (info != null) info.gbifFamily,
+      if (info != null) info.gbifGenus,
+      if (info != null) info.inatCommonName,
+      ...s.scientificName.trim().split(' '),
+      'medicinal', 'evergreen', 'deciduous', 'endemic', 'native',
+      'flowering', 'fruit', 'flower', 'tree', 'shrub', 'herb', 'climber',
+      'ঔষধি', 'চিরসবুজ', 'ফুল', 'ফল', 'গাছ', 'গুল্ম', 'লতা',
+    }.where((t) => t.trim().length >= 3).toList()
+      ..sort((a, b) => b.length.compareTo(a.length));
+    final lower = text.toLowerCase();
+    final spans = <TextSpan>[];
+    var i = 0;
+    while (i < text.length) {
+      String? hit;
+      for (final term in terms) {
+        final t = term.trim();
+        if (t.isEmpty || i + t.length > text.length) continue;
+        if (lower.substring(i, i + t.length) != t.toLowerCase()) continue;
+        bool isLetter(int at) =>
+            at >= 0 &&
+            at < text.length &&
+            RegExp(r'[A-Za-z]').hasMatch(text[at]);
+        if (RegExp(r'^[A-Za-z]').hasMatch(t) && isLetter(i - 1)) continue;
+        if (RegExp(r'[A-Za-z]$').hasMatch(t) && isLetter(i + t.length)) {
+          continue;
+        }
+        hit = t;
+        break;
+      }
+      if (hit == null) {
+        // Consume up to the next possible term start.
+        var next = text.length;
+        for (final term in terms) {
+          final idx = lower.indexOf(term.trim().toLowerCase(), i + 1);
+          if (idx != -1 && idx < next) next = idx;
+        }
+        spans.add(TextSpan(text: text.substring(i, next)));
+        i = next;
+      } else {
+        spans.add(TextSpan(
+          text: text.substring(i, i + hit.length),
+          style: const TextStyle(
+            fontWeight: FontWeight.bold,
+            color: kGreen900,
+            backgroundColor: kGreen100,
+          ),
+        ));
+        i += hit.length;
+      }
+    }
+    return TextSpan(children: spans);
+  }
+
+  Widget _usesSection(Plant p, Species s) {
+    final l = widget.data.l;
+    final info = _info;
+    final uses = (info != null && info.wikiUses.isNotEmpty)
+        ? info.wikiUses
+        : s.uses;
+    final features = (info != null && info.wikiFeatures.isNotEmpty)
+        ? info.wikiFeatures
+        : '';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(l.t('usesSpecial'),
+            style:
+                const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        Card(
+          elevation: 0,
+          color: Colors.amber.shade50,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (uses.isNotEmpty) ...[
+                  Text(l.t('uses'),
+                      style: const TextStyle(
+                          fontWeight: FontWeight.bold, color: kGreen800)),
+                  const SizedBox(height: 4),
+                  Text.rich(_highlighted(uses, s),
+                      style: const TextStyle(fontSize: 14.5, height: 1.45)),
+                  const SizedBox(height: 12),
+                ],
+                Text(l.t('specialFeatures'),
+                    style: const TextStyle(
+                        fontWeight: FontWeight.bold, color: kGreen800)),
+                const SizedBox(height: 4),
+                if (features.isNotEmpty)
+                  Text.rich(_highlighted(features, s),
+                      style: const TextStyle(fontSize: 14.5, height: 1.45))
+                else
+                  Text(
+                    '${l.t(s.habit)} · ${l.t('floweringSeason')}: '
+                    '${s.floweringLabel} · ${l.t('fruiting')}: ${s.fruiting} · '
+                    '${s.native ? l.t('native') : l.t('introduced')}'
+                    '${p.notes.isEmpty ? '' : '\n${l.t('notes')}: ${p.notes}'}',
+                    style: const TextStyle(fontSize: 14.5, height: 1.45),
+                  ),
+                if (features.isNotEmpty && p.notes.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text('${l.t('notes')}: ${p.notes}',
+                      style: const TextStyle(fontSize: 14.5, height: 1.45)),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 2x2 source grid; search-link fallbacks keep every tile real
+  /// even when a direct taxon page was not resolved.
+  Widget _sourceGrid(BuildContext context, Species s) {
+    final info = _info;
+    final sci = Uri.encodeQueryComponent(s.scientificName.trim());
+    final wikiLang = widget.data.lang == 1 ? 'bn' : 'en';
+    final sources = <(IconData, String, String, String)>[
+      (
+        Icons.menu_book,
+        'Wikipedia',
+        'wikipedia.org',
+        (info != null && info.wikiUrl.isNotEmpty)
+            ? info.wikiUrl
+            : 'https://$wikiLang.wikipedia.org/wiki/Special:Search?search=$sci'
+      ),
+      (
+        Icons.local_florist,
+        'POWO (Kew)',
+        'powo.science.kew.org',
+        (info != null && info.powoUrl.isNotEmpty)
+            ? info.powoUrl
+            : 'https://powo.science.kew.org/results?q=$sci'
+      ),
+      (
+        Icons.photo_camera,
+        'iNaturalist',
+        'inaturalist.org',
+        (info != null && info.inatUrl.isNotEmpty)
+            ? info.inatUrl
+            : 'https://www.inaturalist.org/taxa/search?q=$sci'
+      ),
+      (
+        Icons.account_tree,
+        'GBIF',
+        'gbif.org',
+        (info != null && info.gbifUrl.isNotEmpty)
+            ? info.gbifUrl
+            : 'https://www.gbif.org/species/search?q=$sci'
+      ),
+    ];
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: sources.length,
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 2,
+        mainAxisSpacing: 10,
+        crossAxisSpacing: 10,
+        childAspectRatio: 2.7,
+      ),
+      itemBuilder: (context, i) {
+        final (icon, name, domain, url) = sources[i];
+        return InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () => openLink(context, url, lang: widget.data.lang),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              border: Border.all(color: kGreen700.withValues(alpha: 0.45)),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Row(
+              children: [
+                CircleAvatar(
+                  radius: 17,
+                  backgroundColor: kGreen100,
+                  child: Icon(icon, color: kGreen700, size: 19),
+                ),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(name,
+                          style: const TextStyle(
+                              fontSize: 13.5, fontWeight: FontWeight.bold),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis),
+                      Text(domain,
+                          style: const TextStyle(
+                              fontSize: 10.5, color: Colors.black54),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis),
+                    ],
+                  ),
+                ),
+                const Icon(Icons.open_in_new, size: 15, color: kGreen700),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
 }
 
 Future<bool> showReportDialog(
@@ -2317,11 +5156,12 @@ Future<bool> showReportDialog(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('${s.englishName} · ${plant.landmark}'),
+              Text('${s.englishName} · ${data.l.t(plant.landmark)}'),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
                 value: type,
-                decoration: const InputDecoration(labelText: 'Type'),
+                decoration:
+                    InputDecoration(labelText: data.l.t('type')),
                 items: const [
                   'Suggest edit',
                   'Wrong location',
@@ -2330,7 +5170,8 @@ Future<bool> showReportDialog(
                   'Plant damaged',
                   'Other'
                 ]
-                    .map((t) => DropdownMenuItem(value: t, child: Text(t)))
+                    .map((t) => DropdownMenuItem(
+                        value: t, child: Text(data.l.t(t))))
                     .toList(),
                 onChanged: (v) => setLocal(() => type = v ?? type),
               ),
@@ -2338,39 +5179,38 @@ Future<bool> showReportDialog(
               TextField(
                 controller: message,
                 maxLines: 3,
-                decoration: const InputDecoration(
-                  labelText: 'What is wrong / what should change?',
-                  hintText:
-                      'e.g. This is actually a Jarul, not Krishnachura…',
+                decoration: InputDecoration(
+                  labelText: data.l.t('whatWrong'),
+                  hintText: data.l.t('reportHint'),
                 ),
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: suggestedLandmark,
-                decoration: const InputDecoration(
-                    labelText: 'Suggested landmark (optional)'),
+                decoration: InputDecoration(
+                    labelText: data.l.t('suggestedLandmark')),
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: suggestedNotes,
-                decoration: const InputDecoration(
-                    labelText: 'Suggested notes (optional)'),
+                decoration: InputDecoration(
+                    labelText: data.l.t('suggestedNotes')),
               ),
               const SizedBox(height: 8),
-              const Text(
-                  'Admin approval is required before any change takes effect.',
-                  style: TextStyle(fontSize: 12, color: Colors.black54)),
+              Text(data.l.t('adminApprovalRequired'),
+                  style: const TextStyle(
+                      fontSize: 12, color: Colors.black54)),
             ],
           ),
         ),
         actions: [
           TextButton(
               onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Cancel')),
+              child: Text(data.l.t('cancel'))),
           FilledButton(
             onPressed: () async {
               if (message.text.trim().length < 3) {
-                snack(context, 'Write a short message');
+                snack(context, data.l.t('writeShortMessage'));
                 return;
               }
               final report = PlantReport(
@@ -2392,7 +5232,7 @@ Future<bool> showReportDialog(
               final ok = await data.repo.submitReport(report);
               if (context.mounted) Navigator.of(context).pop(ok);
             },
-            child: const Text('Submit'),
+            child: Text(data.l.t('submit')),
           ),
         ],
       ),
@@ -2404,7 +5244,16 @@ Future<bool> showReportDialog(
 class PlantListPage extends StatefulWidget {
   final AppData data;
   final bool favoritesOnly;
-  const PlantListPage({super.key, required this.data, this.favoritesOnly = false});
+
+  /// Optional fixed plant set (e.g. flowering now, one family).
+  final List<Plant>? plantsOverride;
+  final String? title;
+  const PlantListPage(
+      {super.key,
+      required this.data,
+      this.favoritesOnly = false,
+      this.plantsOverride,
+      this.title});
   @override
   State<PlantListPage> createState() => _PlantListPageState();
 }
@@ -2422,7 +5271,7 @@ class _PlantListPageState extends State<PlantListPage> {
   Widget build(BuildContext context) {
     final data = widget.data;
     final q = _search.text.trim().toLowerCase();
-    final plants = data.plants.where((p) {
+    final plants = (widget.plantsOverride ?? data.plants).where((p) {
       if (widget.favoritesOnly && !data.favorites.contains(p.id)) {
         return false;
       }
@@ -2432,13 +5281,15 @@ class _PlantListPageState extends State<PlantListPage> {
           s.banglaName.contains(q) ||
           s.scientificName.toLowerCase().contains(q) ||
           s.family.toLowerCase().contains(q) ||
-          p.landmark.toLowerCase().contains(q);
+          p.landmark.toLowerCase().contains(q) ||
+          const L(1).t(p.landmark).contains(q);
     }).toList();
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.favoritesOnly
-            ? data.l.t('favorites')
-            : data.l.t('database')),
+        title: Text(widget.title ??
+            (widget.favoritesOnly
+                ? data.l.t('favorites')
+                : data.l.t('database'))),
         actions: [
           LangToggle(lang: data.lang, onChanged: data.onLangChange)
         ],
@@ -2460,30 +5311,53 @@ class _PlantListPageState extends State<PlantListPage> {
           ),
           Expanded(
             child: plants.isEmpty
-                ? const Center(child: Text('No plants found'))
+                ? Center(child: Text(data.l.t('noPlantsFound')))
                 : ListView.builder(
                     itemCount: plants.length,
                     itemBuilder: (context, i) {
-                      final p = plants[i];
-                      final s = data.speciesOf(p);
+                      final plant = plants[i];
+                      final species = data.speciesOf(plant);
                       return Card(
                         margin: const EdgeInsets.symmetric(
                             horizontal: 14, vertical: 5),
                         child: ListTile(
-                          leading: CircleAvatar(
-                            backgroundColor: habitColor(s.habit),
-                            child:
-                                const Icon(Icons.eco, color: Colors.white),
+                          leading: SpeciesImage(
+                              species: species,
+                              lang: data.lang,
+                              width: 56,
+                              height: 56),
+                          title: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                    '${species.englishName} · ${species.banglaName}'),
+                              ),
+                              // Navigate icon beside the name:
+                              // opens the map navigating from my
+                              // location to the nearest plant of
+                              // this species.
+                              IconButton(
+                                icon: const Icon(Icons.navigation,
+                                    color: kGreen700),
+                                tooltip: data.l.t('nearestPlant'),
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () =>
+                                    Navigator.of(context).push(
+                                        MaterialPageRoute(
+                                            builder: (_) => MapPage(
+                                                data: data,
+                                                initialTarget: plant))),
+                              ),
+                            ],
                           ),
-                          title: Text('${s.englishName} · ${s.banglaName}'),
                           subtitle: Text(
-                              '${s.scientificName} · ${s.family}\n${p.landmark}${p.sample ? ' · Sample' : ''}'),
+                              '${species.scientificName} · ${species.family}\n${data.l.t(plant.landmark)}${plant.sample ? ' · ${data.l.t('sampleData')}' : ''}'),
                           isThreeLine: true,
                           trailing: const Icon(Icons.chevron_right),
                           onTap: () => Navigator.of(context).push(
                               MaterialPageRoute(
                                   builder: (_) => PlantDetailsPage(
-                                      data: data, plant: p))),
+                                      data: data, plant: plant))),
                         ),
                       );
                     },
@@ -2491,6 +5365,136 @@ class _PlantListPageState extends State<PlantListPage> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Species list (home Species stat, or one family's species).
+/// Tap a species for its mapped plants; navigate icon beside the
+/// name opens the map to the nearest plant of that species.
+class SpeciesListPage extends StatelessWidget {
+  final AppData data;
+  final List<Species>? speciesOverride;
+  final String? title;
+  const SpeciesListPage(
+      {super.key, required this.data, this.speciesOverride, this.title});
+
+  @override
+  Widget build(BuildContext context) {
+    final species = [...(speciesOverride ?? data.species)]
+      ..sort((a, b) => a.englishName.compareTo(b.englishName));
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(title ?? data.l.t('species')),
+        actions: [
+          LangToggle(lang: data.lang, onChanged: data.onLangChange)
+        ],
+      ),
+      body: species.isEmpty
+          ? Center(child: Text(data.l.t('noPlantsFound')))
+          : ListView.builder(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              itemCount: species.length,
+              itemBuilder: (context, i) {
+                final sp = species[i];
+                final plants =
+                    data.plants.where((p) => p.speciesId == sp.id).toList();
+                return Card(
+                  margin:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+                  child: ListTile(
+                    leading: SpeciesImage(
+                        species: sp, lang: data.lang, width: 56, height: 56),
+                    title: Row(
+                      children: [
+                        Expanded(
+                            child: Text('${sp.englishName} · ${sp.banglaName}')),
+                        IconButton(
+                          icon: const Icon(Icons.navigation,
+                              color: kGreen700),
+                          tooltip: data.l.t('nearestPlant'),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: plants.isEmpty
+                              ? () => snack(context, data.l.t('noPlantsFound'))
+                              : () => Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                      builder: (_) => MapPage(
+                                          data: data,
+                                          initialTarget: plants.first))),
+                        ),
+                      ],
+                    ),
+                    subtitle: Text(
+                        '${sp.scientificName} · ${sp.family}\n${data.l.t('plantsCount').replaceAll('{count}', '${plants.length}')}'),
+                    isThreeLine: true,
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) => PlantListPage(
+                            data: data,
+                            title: sp.englishName,
+                            plantsOverride: plants))),
+                  ),
+                );
+              },
+            ),
+    );
+  }
+}
+
+/// Family list, grouped: tap a family to see its species.
+class FamilyListPage extends StatelessWidget {
+  final AppData data;
+  const FamilyListPage({super.key, required this.data});
+
+  @override
+  Widget build(BuildContext context) {
+    final byFamily = <String, List<Species>>{};
+    for (final sp in data.species) {
+      byFamily.putIfAbsent(sp.family, () => []).add(sp);
+    }
+    final families = byFamily.keys.toList()..sort();
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(data.l.t('families')),
+        actions: [
+          LangToggle(lang: data.lang, onChanged: data.onLangChange)
+        ],
+      ),
+      body: families.isEmpty
+          ? Center(child: Text(data.l.t('noPlantsFound')))
+          : ListView.builder(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              itemCount: families.length,
+              itemBuilder: (context, i) {
+                final family = families[i];
+                final members = byFamily[family]!;
+                final plantCount = data.plants
+                    .where((plant) =>
+                        members.any((sp) => sp.id == plant.speciesId))
+                    .length;
+                return Card(
+                  margin:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+                  child: ListTile(
+                    leading: SpeciesImage(
+                        species: members.first,
+                        lang: data.lang,
+                        width: 56,
+                        height: 56),
+                    title: Text(family,
+                        style: const TextStyle(fontWeight: FontWeight.bold)),
+                    subtitle: Text(
+                        '${data.l.t('speciesCount').replaceAll('{count}', '${members.length}')} · ${data.l.t('plantsCount').replaceAll('{count}', '$plantCount')}'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) => SpeciesListPage(
+                            data: data,
+                            title: family,
+                            speciesOverride: members))),
+                  ),
+                );
+              },
+            ),
     );
   }
 }
@@ -2526,7 +5530,8 @@ class _AddPlantPageState extends State<AddPlantPage> {
   String _condition = 'Healthy';
   bool _uncountable = false;
   bool _busy = false;
-  String _gpsNote = 'Campus centre (tap GPS to use your location)';
+  String _gpsNoteKey = 'campusCentreNote';
+  int? _gpsAccuracy;
   final List<String> _photoFiles = [];
   List<SpeciesSuggestion> _suggestions = [];
   Timer? _debounce;
@@ -2551,7 +5556,7 @@ class _AddPlantPageState extends State<AddPlantPage> {
       _condition = e.condition;
       _uncountable = e.quantityUncountable;
       if (e.quantity != null) _quantity.text = '${e.quantity}';
-      _gpsNote = 'Existing location';
+      _gpsNoteKey = 'existingLocation';
     } else if (widget.data.species.isNotEmpty) {
       _speciesId = widget.data.species.first.id;
     }
@@ -2583,36 +5588,84 @@ class _AddPlantPageState extends State<AddPlantPage> {
     });
   }
 
+  /// Compress toward 300-500 KB (never knowingly over the 1 MB cap):
+  /// step quality down first, then dimensions, keeping the best
+  /// result at or under 1 MB.
   Future<String?> _compress(String path) async {
     try {
-      var quality = 72;
-      String? out;
-      for (var attempt = 0; attempt < 3; attempt++) {
+      String? best;
+      var bestSize = 1 << 62;
+      const steps = <(int, int, int)>[
+        // (quality, minWidth, minHeight) for the fixed 4:3 crop
+        (82, 1440, 1080),
+        (74, 1440, 1080),
+        (66, 1280, 960),
+        (58, 1280, 960),
+        (50, 1024, 768),
+        (42, 1024, 768),
+        (36, 800, 600),
+      ];
+      for (var i = 0; i < steps.length; i++) {
+        final (quality, minW, minH) = steps[i];
         final target =
-            '${Directory.systemTemp.path}/cfe_${DateTime.now().millisecondsSinceEpoch}_$attempt.jpg';
+            '${Directory.systemTemp.path}/cfe_${DateTime.now().millisecondsSinceEpoch}_$i.jpg';
         final result = await FlutterImageCompress.compressAndGetFile(
           path,
           target,
           quality: quality,
-          minWidth: 1280,
-          minHeight: 1280,
+          minWidth: minW,
+          minHeight: minH,
           format: CompressFormat.jpeg,
         );
-        if (result == null) return path;
-        out = result.path;
-        final size = await File(out).length();
-        if (size <= 1000000) return out;
-        quality -= 18;
+        if (result == null) break;
+        final size = await File(result.path).length();
+        if (size < bestSize) {
+          best = result.path;
+          bestSize = size;
+        }
+        // In the 300-500 KB target band (or already smaller): done.
+        if (size <= 500000) return result.path;
       }
-      return out;
+      return best ?? path;
     } catch (_) {
+      return path;
+    }
+  }
+
+  /// Fixed 4:3 crop after picking. Returns null when the user
+  /// cancels the crop, so an uncropped photo is never added.
+  Future<String?> _cropPhoto(String path) async {
+    try {
+      final cropped = await ImageCropper().cropImage(
+        sourcePath: path,
+        aspectRatio: const CropAspectRatio(ratioX: 4, ratioY: 3),
+        uiSettings: [
+          AndroidUiSettings(
+            toolbarTitle: widget.data.l.t('cropPhoto'),
+            toolbarColor: kGreen800,
+            toolbarWidgetColor: Colors.white,
+            activeControlsWidgetColor: kGreen700,
+            initAspectRatio: CropAspectRatioPreset.ratio4x3,
+            lockAspectRatio: true,
+          ),
+          IOSUiSettings(
+            title: widget.data.l.t('cropPhoto'),
+            aspectRatioLockEnabled: true,
+            resetAspectRatioEnabled: false,
+          ),
+        ],
+      );
+      return cropped?.path;
+    } catch (_) {
+      // Cropper unavailable on this device: keep the picked photo,
+      // compression below still enforces the size cap.
       return path;
     }
   }
 
   Future<void> _pickPhotos() async {
     if (_photoFiles.length >= 3) {
-      snack(context, 'Maximum 3 photos');
+      snack(context, widget.data.l.t('maxPhotos'));
       return;
     }
     final source = await showModalBottomSheet<ImageSource>(
@@ -2623,12 +5676,12 @@ class _AddPlantPageState extends State<AddPlantPage> {
           children: [
             ListTile(
               leading: const Icon(Icons.photo_camera),
-              title: const Text('Camera'),
+              title: Text(widget.data.l.t('camera')),
               onTap: () => Navigator.of(context).pop(ImageSource.camera),
             ),
             ListTile(
               leading: const Icon(Icons.photo_library),
-              title: const Text('Gallery (up to 3)'),
+              title: Text(widget.data.l.t('galleryUpTo3')),
               onTap: () => Navigator.of(context).pop(ImageSource.gallery),
             ),
           ],
@@ -2651,16 +5704,29 @@ class _AddPlantPageState extends State<AddPlantPage> {
         if (one != null) picked.add(one);
       }
     } catch (_) {
-      if (mounted) snack(context, 'Photo picker failed');
+      if (mounted) snack(context, widget.data.l.t('photoPickerFailed'));
       return;
     }
-    setState(() => _busy = true);
     for (final file in picked) {
       if (_photoFiles.length >= 3) break;
-      final compressed = await _compress(file.path);
-      if (compressed != null) _photoFiles.add(compressed);
+      if (!mounted) return;
+      final cropped = await _cropPhoto(file.path);
+      if (cropped == null) {
+        if (mounted) snack(context, widget.data.l.t('cropCancelled'));
+        continue;
+      }
+      if (mounted) setState(() => _busy = true);
+      final compressed = await _compress(cropped);
+      if (compressed != null) {
+        final size = await File(compressed).length();
+        if (size > 1000000) {
+          if (mounted) snack(context, widget.data.l.t('photoTooLarge'));
+        } else {
+          _photoFiles.add(compressed);
+        }
+      }
+      if (mounted) setState(() => _busy = false);
     }
-    if (mounted) setState(() => _busy = false);
   }
 
   Future<void> _gps() async {
@@ -2671,7 +5737,9 @@ class _AddPlantPageState extends State<AddPlantPage> {
       }
       if (perm == LocationPermission.denied ||
           perm == LocationPermission.deniedForever) {
-        if (mounted) snack(context, 'Location permission needed');
+        if (mounted) {
+          snack(context, widget.data.l.t('locationPermissionNeeded'));
+        }
         return;
       }
       final pos = await Geolocator.getCurrentPosition();
@@ -2679,11 +5747,11 @@ class _AddPlantPageState extends State<AddPlantPage> {
       setState(() {
         _lat.text = pos.latitude.toStringAsFixed(5);
         _lng.text = pos.longitude.toStringAsFixed(5);
-        _gpsNote =
-            'GPS ±${pos.accuracy.round()} m — check the point before saving';
+        _gpsNoteKey = 'gpsAccuracyNote';
+        _gpsAccuracy = pos.accuracy.round();
       });
     } catch (_) {
-      if (mounted) snack(context, 'Could not get GPS location');
+      if (mounted) snack(context, widget.data.l.t('couldNotGetGps'));
     }
   }
 
@@ -2723,18 +5791,18 @@ class _AddPlantPageState extends State<AddPlantPage> {
     final lat = double.tryParse(_lat.text.trim());
     final lng = double.tryParse(_lng.text.trim());
     if (lat == null || lng == null) {
-      snack(context, 'Enter valid latitude / longitude');
+      snack(context, data.l.t('validLatLng'));
       return;
     }
     if (_newSpecies &&
         (_english.text.trim().isEmpty || _scientific.text.trim().isEmpty)) {
-      snack(context, 'New species needs English + scientific name');
+      snack(context, data.l.t('newSpeciesNeedsNames'));
       return;
     }
     final landmark =
         _landmark == 'Others' ? _otherLandmark.text.trim() : _landmark;
     if (landmark.isEmpty) {
-      snack(context, 'Write the landmark name');
+      snack(context, data.l.t('writeLandmarkName'));
       return;
     }
     final species = _buildSpecies();
@@ -2800,12 +5868,14 @@ class _AddPlantPageState extends State<AddPlantPage> {
     snack(
         context,
         editing != null
-            ? (ok ? 'Saved & resubmitted for approval' : 'Could not save')
+            ? (ok
+                ? data.l.t('savedResubmitted')
+                : data.l.t('couldNotSave'))
             : ok
                 ? (plant.isApproved
-                    ? 'Published to the map'
-                    : 'Submitted — pending admin approval')
-                : 'Offline: saved on this phone, will sync automatically');
+                    ? data.l.t('publishedToMap')
+                    : data.l.t('submittedPending'))
+                : data.l.t('offlineSavedSync'));
     Navigator.of(context).pop();
   }
 
@@ -2833,12 +5903,12 @@ class _AddPlantPageState extends State<AddPlantPage> {
               border: Border.all(color: Colors.amber.shade200),
             ),
             child: Text(data.isAdmin && editing == null
-                ? 'As admin, your plant publishes straight to the online map, credited to Md Tayhid Hasan, Admin.'
-                : 'Your plant goes to admin approval first. Approved plants appear on every phone with your name credit.'),
+                ? data.l.t('adminPublishBanner')
+                : data.l.t('userApprovalBanner')),
           ),
           const SizedBox(height: 16),
-          const Text('Photos (max 3: whole plant / leaf / flower-fruit)',
-              style: TextStyle(fontWeight: FontWeight.bold)),
+          Text(data.l.t('photosTitle'),
+              style: const TextStyle(fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),
           if (editing != null && editing.allPhotoPaths.isNotEmpty)
             PlantPhotoStrip(data: data, plant: editing),
@@ -2882,12 +5952,13 @@ class _AddPlantPageState extends State<AddPlantPage> {
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(color: kGreen700),
                     ),
-                    child: const Column(
+                    child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(Icons.add_a_photo, color: kGreen700),
-                        SizedBox(height: 4),
-                        Text('Add photo', style: TextStyle(fontSize: 12)),
+                        const Icon(Icons.add_a_photo, color: kGreen700),
+                        const SizedBox(height: 4),
+                        Text(data.l.t('addPhoto'),
+                            style: const TextStyle(fontSize: 12)),
                       ],
                     ),
                   ),
@@ -2897,14 +5968,14 @@ class _AddPlantPageState extends State<AddPlantPage> {
           const SizedBox(height: 16),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text('New species (not in list)'),
+            title: Text(data.l.t('newSpeciesNotInList')),
             value: _newSpecies,
             onChanged: (v) => setState(() => _newSpecies = v),
           ),
           if (!_newSpecies)
             DropdownButtonFormField<String>(
               value: _speciesId,
-              decoration: _dec('Species'),
+              decoration: _dec(data.l.t('species')),
               items: [
                 ...data.species,
                 if (editing != null &&
@@ -2923,17 +5994,19 @@ class _AddPlantPageState extends State<AddPlantPage> {
           else ...[
             TextField(
                 controller: _english,
-                decoration: _dec('English name', hint: 'e.g. Krishnachura')),
+                decoration: _dec(data.l.t('englishName'),
+                    hint: data.l.t('englishNameHint'))),
             const SizedBox(height: 12),
             TextField(
                 controller: _bangla,
-                decoration: _dec('Bangla name', hint: 'যেমন কৃষ্ণচূড়া')),
+                decoration:
+                    _dec(data.l.t('banglaName'), hint: 'যেমন কৃষ্ণচূড়া')),
             const SizedBox(height: 12),
             TextField(
               controller: _scientific,
               onChanged: _gbifLookup,
-              decoration: _dec('Scientific name (GBIF check)',
-                  hint: 'Start typing, e.g. Delonix…'),
+              decoration: _dec(data.l.t('scientificNameGbif'),
+                  hint: data.l.t('scientificHint')),
             ),
             if (_suggestions.isNotEmpty)
               Card(
@@ -2959,13 +6032,15 @@ class _AddPlantPageState extends State<AddPlantPage> {
             const SizedBox(height: 12),
             TextField(
                 controller: _family,
-                decoration: _dec('Family', hint: 'Auto-filled from GBIF')),
+                decoration: _dec(data.l.t('family'),
+                    hint: data.l.t('familyAutoGbif'))),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
               value: _habit,
-              decoration: _dec('Habit'),
+              decoration: _dec(data.l.t('habit')),
               items: const ['Tree', 'Shrub', 'Herb', 'Climber', 'Grass']
-                  .map((h) => DropdownMenuItem(value: h, child: Text(h)))
+                  .map((h) => DropdownMenuItem(
+                      value: h, child: Text(data.l.t(h))))
                   .toList(),
               onChanged: (v) => setState(() => _habit = v ?? _habit),
             ),
@@ -2977,13 +6052,13 @@ class _AddPlantPageState extends State<AddPlantPage> {
                   child: TextField(
                       controller: _lat,
                       keyboardType: TextInputType.number,
-                      decoration: _dec('Latitude'))),
+                      decoration: _dec(data.l.t('latitude')))),
               const SizedBox(width: 10),
               Expanded(
                   child: TextField(
                       controller: _lng,
                       keyboardType: TextInputType.number,
-                      decoration: _dec('Longitude'))),
+                      decoration: _dec(data.l.t('longitude')))),
               const SizedBox(width: 10),
               FilledButton.icon(
                 style: FilledButton.styleFrom(backgroundColor: kGreen700),
@@ -2994,14 +6069,19 @@ class _AddPlantPageState extends State<AddPlantPage> {
             ],
           ),
           const SizedBox(height: 6),
-          Text(_gpsNote,
-              style: const TextStyle(color: Colors.black54, fontSize: 12)),
+          Text(
+              data.l
+                  .t(_gpsNoteKey)
+                  .replaceAll('{accuracy}', '${_gpsAccuracy ?? 0}'),
+              style:
+                  const TextStyle(color: Colors.black54, fontSize: 12)),
           const SizedBox(height: 14),
           DropdownButtonFormField<String>(
             value: _landmark,
-            decoration: _dec('Landmark'),
+            decoration: _dec(data.l.t('landmark')),
             items: kLandmarks
-                .map((h) => DropdownMenuItem(value: h, child: Text(h)))
+                .map((h) => DropdownMenuItem(
+                    value: h, child: Text(data.l.t(h))))
                 .toList(),
             onChanged: (v) => setState(() => _landmark = v ?? _landmark),
           ),
@@ -3009,8 +6089,8 @@ class _AddPlantPageState extends State<AddPlantPage> {
             const SizedBox(height: 12),
             TextField(
                 controller: _otherLandmark,
-                decoration: _dec('Landmark name',
-                    hint: 'Write the place name')),
+                decoration: _dec(data.l.t('landmarkName'),
+                    hint: data.l.t('writePlaceName'))),
           ],
           const SizedBox(height: 14),
           Row(
@@ -3021,14 +6101,15 @@ class _AddPlantPageState extends State<AddPlantPage> {
                   controller: _quantity,
                   enabled: !_uncountable,
                   keyboardType: TextInputType.number,
-                  decoration: _dec('Quantity', hint: 'How many plants?'),
+                  decoration: _dec(data.l.t('quantity'),
+                      hint: data.l.t('howManyPlants')),
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Many (uncountable)'),
+                  title: Text(data.l.t('manyUncountable')),
                   value: _uncountable,
                   onChanged: (v) =>
                       setState(() => _uncountable = v ?? false),
@@ -3039,31 +6120,31 @@ class _AddPlantPageState extends State<AddPlantPage> {
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
             value: _condition,
-            decoration: _dec('Condition'),
+            decoration: _dec(data.l.t('condition')),
             items: kConditions
-                .map((h) => DropdownMenuItem(value: h, child: Text(h)))
+                .map((h) => DropdownMenuItem(
+                    value: h, child: Text(data.l.t(h))))
                 .toList(),
             onChanged: (v) => setState(() => _condition = v ?? _condition),
           ),
           const SizedBox(height: 12),
           TextField(
               controller: _localName,
-              decoration: _dec('Local name (optional)',
-                  hint: 'Name used locally, if different')),
+              decoration: _dec(data.l.t('localNameOptional'),
+                  hint: data.l.t('localNameHint'))),
           const SizedBox(height: 12),
           TextField(
             controller: _threats,
             maxLines: 2,
-            decoration: _dec('Threats (optional)',
-                hint:
-                    'e.g. Branch broken, disease spots, may be cut for construction…'),
+            decoration: _dec(data.l.t('threatsOptional'),
+                hint: data.l.t('threatsHint')),
           ),
           const SizedBox(height: 12),
           TextField(
             controller: _notes,
             maxLines: 3,
-            decoration: _dec('Notes',
-                hint: 'Flowering now? Fruit? Anything special…'),
+            decoration:
+                _dec(data.l.t('notes'), hint: data.l.t('notesHint')),
           ),
           const SizedBox(height: 20),
           SizedBox(
@@ -3075,11 +6156,11 @@ class _AddPlantPageState extends State<AddPlantPage> {
               ),
               onPressed: _busy ? null : _save,
               child: Text(_busy
-                  ? 'Please wait…'
+                  ? data.l.t('pleaseWait')
                   : editing != null
-                      ? 'Save & resubmit'
+                      ? data.l.t('saveResubmit')
                       : data.isAdmin
-                          ? 'Save plant'
+                          ? data.l.t('savePlant')
                           : data.l.t('submitApproval')),
             ),
           ),
@@ -3092,14 +6173,32 @@ class _AddPlantPageState extends State<AddPlantPage> {
 
 class ContributionsPage extends StatelessWidget {
   final AppData data;
-  const ContributionsPage({super.key, required this.data});
+
+  /// null = all contributions; 'approved' / 'pending' filter the
+  /// list (profile stat cards open these filtered views).
+  final String? statusFilter;
+  const ContributionsPage({super.key, required this.data, this.statusFilter});
 
   @override
   Widget build(BuildContext context) {
     final l = data.l;
+    // Rejected items show for 30 days after review, then hide.
+    final visibleMine =
+        data.myPlants.where((p) => !isRejectedExpired(p)).toList();
+    final filtered = statusFilter == null
+        ? visibleMine
+        : visibleMine
+            .where((p) => statusFilter == 'approved'
+                ? p.isApproved
+                : p.isPending)
+            .toList();
     return Scaffold(
       appBar: AppBar(
-        title: Text(l.t('contributions')),
+        title: Text(statusFilter == 'approved'
+            ? l.t('approved')
+            : statusFilter == 'pending'
+                ? l.t('pending')
+                : l.t('contributions')),
         actions: [
           LangToggle(lang: data.lang, onChanged: data.onLangChange),
           IconButton(
@@ -3115,8 +6214,7 @@ class ContributionsPage extends StatelessWidget {
                   children: [
                     const Icon(Icons.eco, size: 52, color: kGreen700),
                     const SizedBox(height: 12),
-                    const Text(
-                        'Login to add plants and see your submission status, approval notifications and admin feedback here.',
+                    Text(l.t('loginContributions'),
                         textAlign: TextAlign.center),
                     const SizedBox(height: 14),
                     FilledButton(
@@ -3136,34 +6234,42 @@ class ContributionsPage extends StatelessWidget {
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
-                  if (data.attentionCount > 0)
+                  if (statusFilter == null && data.attentionCount > 0)
                     Card(
                       color: Colors.orange.shade50,
                       child: ListTile(
                         leading: const Icon(Icons.notifications_active,
                             color: Colors.deepOrange),
-                        title: Text(
-                            '${data.attentionCount} item(s) need your attention'),
-                        subtitle: const Text(
-                            'Admin feedback is shown below — edit and resubmit.'),
+                        title: Text(l.t('attentionItems').replaceAll(
+                            '{count}', '${data.attentionCount}')),
+                        subtitle: Text(l.t('adminFeedbackBelow')),
                       ),
                     ),
-                  const Text('My plants',
-                      style: TextStyle(
+                  Text(l.t('myPlants'),
+                      style: const TextStyle(
                           fontSize: 18, fontWeight: FontWeight.bold)),
+                  if (filtered.any((p) => p.isRejected))
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Text(l.t('rejectedHiddenNote'),
+                          style: const TextStyle(
+                              fontSize: 12, color: Colors.black54)),
+                    ),
                   const SizedBox(height: 8),
-                  if (data.myPlants.isEmpty)
-                    const Text(
-                        'No submissions yet. Tap + to add your first plant.'),
-                  ...data.myPlants.map((p) => _plantCard(context, p)),
-                  const SizedBox(height: 20),
-                  const Text('My reports / suggestions',
-                      style: TextStyle(
-                          fontSize: 18, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 8),
-                  if (data.myReports.isEmpty)
-                    const Text('No reports yet.'),
-                  ...data.myReports.map((r) => _reportCard(context, r)),
+                  if (filtered.isEmpty)
+                    Text(statusFilter == null
+                        ? l.t('noSubmissions')
+                        : l.t('nothingHereYet')),
+                  ...filtered.map((p) => _plantCard(context, p)),
+                  if (statusFilter == null) ...[
+                    const SizedBox(height: 20),
+                    Text(l.t('myReports'),
+                        style: const TextStyle(
+                            fontSize: 18, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 8),
+                    if (data.myReports.isEmpty) Text(l.t('noReports')),
+                    ...data.myReports.map((r) => _reportCard(context, r)),
+                  ],
                   const SizedBox(height: 70),
                 ],
               ),
@@ -3180,14 +6286,25 @@ class ContributionsPage extends StatelessWidget {
   Widget _plantCard(BuildContext context, Plant p) {
     final s = data.speciesOf(p);
     final canEdit = p.isPending || p.isNeedAttention || p.isRejected;
+    final canView = p.isApproved || p.isRejected;
     return Card(
-      child: Padding(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: canView
+            ? () => Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => PlantDetailsPage(data: data, plant: p)))
+            : null,
+        child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
+                SpeciesImage(
+                    species: s, lang: data.lang, width: 52, height: 52),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Text('${s.englishName} · ${s.banglaName}',
                       style: const TextStyle(fontWeight: FontWeight.bold)),
@@ -3195,7 +6312,7 @@ class ContributionsPage extends StatelessWidget {
                 _statusChip(p.status),
               ],
             ),
-            Text('${p.landmark} · ${p.submittedAt.split('T').first}',
+            Text('${data.l.t(p.landmark)} · ${p.submittedAt.split('T').first}',
                 style: const TextStyle(color: Colors.black54)),
             if (p.reviewNote.isNotEmpty) ...[
               const SizedBox(height: 8),
@@ -3206,14 +6323,30 @@ class ContributionsPage extends StatelessWidget {
                   color: Colors.orange.shade50,
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: Text('Admin: ${p.reviewNote}'),
+                child: Text('${data.l.t('admin')}: ${p.reviewNote}'),
               ),
             ],
             if (p.isApproved)
-              const Padding(
-                padding: EdgeInsets.only(top: 6),
-                child: Text('🎉 Approved — now on the campus map!',
-                    style: TextStyle(color: kGreen700)),
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(data.l.t('approvedOnMap'),
+                    style: const TextStyle(color: kGreen700)),
+              ),
+            if (canView)
+              Align(
+                alignment: Alignment.centerRight,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(data.l.t('viewDetails'),
+                        style: const TextStyle(
+                            fontSize: 12.5,
+                            color: kGreen700,
+                            fontWeight: FontWeight.w600)),
+                    const Icon(Icons.chevron_right,
+                        size: 18, color: kGreen700),
+                  ],
+                ),
               ),
             if (canEdit)
               Align(
@@ -3226,10 +6359,11 @@ class ContributionsPage extends StatelessWidget {
                     await data.onRefresh();
                   },
                   icon: const Icon(Icons.edit),
-                  label: const Text('Edit & resubmit'),
+                  label: Text(data.l.t('editResubmit')),
                 ),
               ),
           ],
+        ),
         ),
       ),
     );
@@ -3251,10 +6385,10 @@ class ContributionsPage extends StatelessWidget {
                 _statusChip(r.status),
               ],
             ),
-            Text('${r.reportType}: ${r.message}'),
+            Text('${data.l.t(r.reportType)}: ${r.message}'),
             if (r.reviewNote.isNotEmpty) ...[
               const SizedBox(height: 8),
-              Text('Admin: ${r.reviewNote}',
+              Text('${data.l.t('admin')}: ${r.reviewNote}',
                   style: TextStyle(color: Colors.orange.shade900)),
             ],
           ],
@@ -3294,14 +6428,14 @@ class AdminPage extends StatelessWidget {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            const Text(
-                'Submissions come from signed-in users in the online database. Approving publishes the plant on every phone\'s map with the contributor\'s credit.'),
+            Text(data.l.t('adminIntro')),
             const SizedBox(height: 14),
             if (pending.isEmpty && reports.isEmpty)
-              const Card(
+              Card(
                   child: ListTile(
-                      leading: Icon(Icons.check_circle, color: kGreen700),
-                      title: Text('Nothing waiting for review'))),
+                      leading: const Icon(Icons.check_circle,
+                          color: kGreen700),
+                      title: Text(data.l.t('nothingWaiting')))),
             ...pending.map((p) {
               final s = data.speciesOf(p);
               return Card(
@@ -3310,6 +6444,9 @@ class AdminPage extends StatelessWidget {
                       horizontal: 14, vertical: 10),
                   child: Row(
                     children: [
+                      SpeciesImage(
+                          species: s, lang: data.lang, width: 48, height: 48),
+                      const SizedBox(width: 10),
                       Expanded(
                         child: Text('${s.englishName} · ${s.banglaName}',
                             style: const TextStyle(
@@ -3329,7 +6466,7 @@ class AdminPage extends StatelessWidget {
                             Navigator.of(context).push(MaterialPageRoute(
                                 builder: (_) => AdminPlantDetailsPage(
                                     data: data, plant: p))),
-                        child: const Text('Details'),
+                        child: Text(data.l.t('details')),
                       ),
                     ],
                   ),
@@ -3338,16 +6475,17 @@ class AdminPage extends StatelessWidget {
             }),
             if (reports.isNotEmpty) ...[
               const SizedBox(height: 18),
-              const Text('Reports / suggestions',
-                  style:
-                      TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+              Text(data.l.t('reportsSuggestions'),
+                  style: const TextStyle(
+                      fontSize: 17, fontWeight: FontWeight.bold)),
               const SizedBox(height: 8),
               ...reports.map((r) => Card(
                     child: ListTile(
                       leading: const Icon(Icons.flag, color: Colors.orange),
                       title: Text(r.plantName),
                       subtitle:
-                          Text('${r.reportType} · ${r.reporterName}\n${r.message}'),
+                          Text(
+                              '${data.l.t(r.reportType)} · ${r.reporterName}\n${r.message}'),
                       isThreeLine: true,
                       trailing: Chip(
                         label: Text(statusLabel(r.status, data.lang),
@@ -3361,13 +6499,16 @@ class AdminPage extends StatelessWidget {
             ],
             if (others.isNotEmpty) ...[
               const SizedBox(height: 18),
-              const Text('Rejected / hidden',
-                  style:
-                      TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+              Text(data.l.t('rejectedHidden'),
+                  style: const TextStyle(
+                      fontSize: 17, fontWeight: FontWeight.bold)),
               ...others.map((p) {
                 final s = data.speciesOf(p);
                 return ListTile(
-                  title: Text('${s.englishName} · ${p.landmark}'),
+                  leading: SpeciesImage(
+                      species: s, lang: data.lang, width: 48, height: 48),
+                  title:
+                      Text('${s.englishName} · ${data.l.t(p.landmark)}'),
                   subtitle: Text(p.reviewNote),
                   trailing: Chip(
                     label: Text(statusLabel(p.status, data.lang),
@@ -3400,22 +6541,24 @@ class AdminPage extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('${r.reportType}\nBy: ${r.reporterName} · ${r.department}'),
+                Text(
+                    '${data.l.t(r.reportType)}\n${data.l.t('byReporter').replaceAll('{name}', r.reporterName).replaceAll('{department}', r.department)}'),
                 const SizedBox(height: 8),
                 Text(r.message),
                 if (r.suggested.isNotEmpty)
-                  Text('\nSuggested: ${r.suggested}'),
+                  Text(
+                      '\n${data.l.t('suggested').replaceAll('{value}', '${r.suggested}')}'),
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Also hide this plant from map'),
+                  title: Text(data.l.t('hideAlso')),
                   value: hide,
                   onChanged: (v) => setLocal(() => hide = v ?? false),
                 ),
                 TextField(
                   controller: note,
                   maxLines: 2,
-                  decoration: const InputDecoration(
-                      labelText: 'Note to reporter (reject / need attention)'),
+                  decoration: InputDecoration(
+                      labelText: data.l.t('noteToReporter')),
                 ),
               ],
             ),
@@ -3424,15 +6567,15 @@ class AdminPage extends StatelessWidget {
             TextButton(
                 onPressed: () =>
                     Navigator.of(context).pop(PlantStatus.rejected),
-                child: const Text('Reject')),
+                child: Text(data.l.t('reject'))),
             TextButton(
                 onPressed: () =>
                     Navigator.of(context).pop(PlantStatus.needAttention),
-                child: const Text('Need Attention')),
+                child: Text(data.l.t('needAttention'))),
             FilledButton(
                 onPressed: () =>
                     Navigator.of(context).pop(PlantStatus.approved),
-                child: const Text('Approve')),
+                child: Text(data.l.t('approve'))),
           ],
         ),
       ),
@@ -3441,7 +6584,8 @@ class AdminPage extends StatelessWidget {
     final ok = await data.repo
         .reviewReport(r, action, note: note.text.trim(), hidePlant: hide);
     if (!context.mounted) return;
-    snack(context, ok ? 'Report reviewed' : 'Could not review (offline?)');
+    snack(context,
+        ok ? data.l.t('reportReviewed') : data.l.t('couldNotReview'));
     await data.onRefresh();
   }
 }
@@ -3460,31 +6604,31 @@ class AdminPlantDetailsPage extends StatelessWidget {
         context: context,
         builder: (context) => AlertDialog(
           title: Text(status == PlantStatus.rejected
-              ? 'Why rejected?'
-              : 'What is needed for approval?'),
+              ? data.l.t('whyRejected')
+              : data.l.t('whatNeeded')),
           content: TextField(
             controller: controller,
             maxLines: 3,
             decoration: InputDecoration(
               hintText: status == PlantStatus.rejected
-                  ? 'e.g. Duplicate of existing plant / wrong location…'
-                  : 'e.g. Add a clear leaf photo and correct the name…',
+                  ? data.l.t('rejectHint')
+                  : data.l.t('attentionHint'),
             ),
           ),
           actions: [
             TextButton(
                 onPressed: () => Navigator.of(context).pop(false),
-                child: const Text('Cancel')),
+                child: Text(data.l.t('cancel'))),
             FilledButton(
                 onPressed: () => Navigator.of(context).pop(true),
-                child: const Text('Send')),
+                child: Text(data.l.t('send'))),
           ],
         ),
       );
       if (ok != true) return;
       note = controller.text.trim();
       if (note.isEmpty && context.mounted) {
-        snack(context, 'Write a note for the contributor');
+        snack(context, data.l.t('writeNoteContributor'));
         return;
       }
     }
@@ -3494,8 +6638,8 @@ class AdminPlantDetailsPage extends StatelessWidget {
     snack(
         context,
         ok
-            ? 'Done — contributor will see it in My Contributions'
-            : 'Could not save (offline?)');
+            ? data.l.t('doneContributor')
+            : data.l.t('couldNotSaveOffline'));
     await data.onRefresh();
     if (context.mounted && ok) Navigator.of(context).pop();
   }
@@ -3503,25 +6647,28 @@ class AdminPlantDetailsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = data.speciesOf(plant);
+    final l = data.l;
     final rows = <List<String>>[
-      ['Species', '${s.englishName} · ${s.banglaName}'],
-      ['Scientific', s.scientificName],
-      ['Family / Habit', '${s.family} / ${s.habit}'],
-      ['Added by', '${plant.contributorName} · ${plant.department}'],
-      ['Landmark', plant.landmark],
+      [l.t('species'), '${s.englishName} · ${s.banglaName}'],
+      [l.t('scientific'), s.scientificName],
+      [l.t('familyHabit'), '${s.family} / ${l.t(s.habit)}'],
+      [l.t('addedBy'), '${plant.contributorName} · ${l.t(plant.department)}'],
+      [l.t('landmark'), l.t(plant.landmark)],
       ['GPS', '${plant.lat.toStringAsFixed(5)}, ${plant.lng.toStringAsFixed(5)}'],
-      ['Quantity',
+      [
+        l.t('quantity'),
         plant.quantityUncountable
-            ? 'Many (uncountable)'
-            : '${plant.quantity ?? 1}'],
-      ['Condition', plant.condition],
-      ['Local name', plant.localName.isEmpty ? '—' : plant.localName],
-      ['Threats', plant.threats.isEmpty ? '—' : plant.threats],
-      ['Notes', plant.notes.isEmpty ? '—' : plant.notes],
-      ['Photos', '${plant.allPhotoPaths.length}'],
-      ['Submitted', plant.submittedAt],
-      ['Status', statusLabel(plant.status, data.lang)],
-      if (plant.reviewNote.isNotEmpty) ['Review note', plant.reviewNote],
+            ? l.t('manyUncountable')
+            : '${plant.quantity ?? 1}'
+      ],
+      [l.t('condition'), l.t(plant.condition)],
+      [l.t('localName'), plant.localName.isEmpty ? '—' : plant.localName],
+      [l.t('threats'), plant.threats.isEmpty ? '—' : plant.threats],
+      [l.t('notes'), plant.notes.isEmpty ? '—' : plant.notes],
+      [l.t('photos'), '${plant.allPhotoPaths.length}'],
+      [l.t('submitted'), plant.submittedAt],
+      [l.t('status'), statusLabel(plant.status, data.lang)],
+      if (plant.reviewNote.isNotEmpty) [l.t('reviewNote'), plant.reviewNote],
     ];
     return Scaffold(
       appBar: AppBar(title: Text(s.englishName)),
@@ -3530,10 +6677,10 @@ class AdminPlantDetailsPage extends StatelessWidget {
         children: [
           PlantPhotoStrip(data: data, plant: plant),
           if (plant.allPhotoPaths.isEmpty)
-            const Card(
+            Card(
                 child: ListTile(
-                    leading: Icon(Icons.photo_library_outlined),
-                    title: Text('No photos submitted'))),
+                    leading: const Icon(Icons.photo_library_outlined),
+                    title: Text(data.l.t('noPhotosSubmitted')))),
           const SizedBox(height: 14),
           ...rows.map((r) => Padding(
                 padding: const EdgeInsets.symmetric(vertical: 5),
@@ -3560,7 +6707,7 @@ class AdminPlantDetailsPage extends StatelessWidget {
               if (context.mounted) Navigator.of(context).pop();
             },
             icon: const Icon(Icons.edit),
-            label: const Text('Edit / fix this observation'),
+            label: Text(data.l.t('editObservation')),
           ),
           const SizedBox(height: 12),
           Row(
@@ -3598,7 +6745,7 @@ class AdminPlantDetailsPage extends StatelessWidget {
           TextButton.icon(
             onPressed: () => _review(context, PlantStatus.hidden),
             icon: const Icon(Icons.visibility_off),
-            label: const Text('Hide from map'),
+            label: Text(data.l.t('hideFromMap')),
           ),
         ],
       ),
@@ -3610,152 +6757,279 @@ class MorePage extends StatelessWidget {
   final AppData data;
   const MorePage({super.key, required this.data});
 
+  Widget _sectionLabel(String text) => Padding(
+        padding: const EdgeInsets.fromLTRB(6, 18, 6, 8),
+        child: Text(text.toUpperCase(),
+            style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 1.2,
+                color: kGreen800)),
+      );
+
+  Widget _group(List<Widget> rows) => Container(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: const Color(0xFFDCE8DC)),
+          boxShadow: [
+            BoxShadow(
+                color: Colors.black.withOpacity(0.04),
+                blurRadius: 10,
+                offset: const Offset(0, 3))
+          ],
+        ),
+        child: Column(children: rows),
+      );
+
+  Widget _row({
+    required IconData icon,
+    required String title,
+    String? subtitle,
+    Widget? trailing,
+    VoidCallback? onTap,
+    bool divider = true,
+  }) =>
+      Column(
+        children: [
+          ListTile(
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+            leading: Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: kGreen100,
+                borderRadius: BorderRadius.circular(13),
+              ),
+              child: Icon(icon, color: kGreen800, size: 22),
+            ),
+            title: Text(title,
+                style: const TextStyle(fontWeight: FontWeight.w600)),
+            subtitle: subtitle == null ? null : Text(subtitle),
+            trailing: trailing ?? const Icon(Icons.chevron_right),
+            onTap: onTap,
+          ),
+          if (divider)
+            const Divider(height: 1, indent: 70, endIndent: 14),
+        ],
+      );
+
   @override
   Widget build(BuildContext context) {
     final l = data.l;
+    final name = data.profile?.fullName.isNotEmpty == true
+        ? data.profile!.fullName
+        : data.isSignedIn
+            ? (data.repo.currentEmail ?? l.t('profile'))
+            : l.t('guest');
+    final subtitle = data.isAdmin
+        ? '${l.t('admin')} · Md Tayhid Hasan'
+        : data.isSignedIn
+            ? [
+                if ((data.profile?.role ?? '').isNotEmpty)
+                  l.t(data.profile!.role),
+                if ((data.profile?.studentLevel ?? '').isNotEmpty)
+                  l.t(data.profile!.studentLevel),
+                if ((data.profile?.department ?? '').isNotEmpty)
+                  data.profile!.department,
+              ].join(' • ')
+            : l.t('browseOnlyLogin');
     return Scaffold(
       appBar: AppBar(
         title: Text(l.t('more')),
-        actions: [
-          LangToggle(lang: data.lang, onChanged: data.onLangChange)
-        ],
+        actions: [LangToggle(lang: data.lang, onChanged: data.onLangChange)],
       ),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
         children: [
-          Card(
-            child: ListTile(
-              leading: CircleAvatar(
-                backgroundColor: kGreen100,
-                child: Text(data.profile?.avatar ?? '👤',
-                    style: const TextStyle(fontSize: 22)),
+          // Profile header card.
+          Material(
+            borderRadius: BorderRadius.circular(22),
+            clipBehavior: Clip.antiAlias,
+            child: Ink(
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [kGreen700, kGreen900],
+                ),
               ),
-              title: Text(data.profile?.fullName.isNotEmpty == true
-                  ? data.profile!.fullName
-                  : data.isSignedIn
-                      ? (data.repo.currentEmail ?? 'Profile')
-                      : 'Guest'),
-              subtitle: Text(data.isAdmin
-                  ? 'Admin · Md Tayhid Hasan'
-                  : data.isSignedIn
-                      ? '${data.profile?.role ?? ''} · ${data.profile?.department ?? ''}'
-                      : 'Browse only — login to contribute'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) => ProfilePage(data: data))),
-            ),
-          ),
-          const SizedBox(height: 10),
-          Card(
-            child: Column(
-              children: [
-                ListTile(
-                  leading: const Icon(Icons.language),
-                  title: Text(l.t('language')),
-                  trailing: SegmentedButton<int>(
-                    segments: const [
-                      ButtonSegment(value: 0, label: Text('EN')),
-                      ButtonSegment(value: 1, label: Text('বাংলা')),
+              child: InkWell(
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => ProfilePage(data: data))),
+                child: Padding(
+                  padding: const EdgeInsets.all(18),
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(3),
+                        decoration: const BoxDecoration(
+                            color: Colors.white, shape: BoxShape.circle),
+                        child: CircleAvatar(
+                          radius: 30,
+                          backgroundColor: const Color(0xFFE7F6E9),
+                          child: Text(data.profile?.avatar ?? '👤',
+                              style: const TextStyle(fontSize: 30)),
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.bold)),
+                            const SizedBox(height: 3),
+                            Text(subtitle,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    color: Colors.white70, fontSize: 13)),
+                            const SizedBox(height: 6),
+                            Text(l.t('viewProfile'),
+                                style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700)),
+                          ],
+                        ),
+                      ),
+                      const Icon(Icons.chevron_right, color: Colors.white),
                     ],
-                    selected: {data.lang},
-                    onSelectionChanged: (v) => data.onLangChange(v.first),
                   ),
                 ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.eco),
-                  title: Text(l.t('database')),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) => PlantListPage(data: data))),
-                ),
-                ListTile(
-                  leading: const Icon(Icons.favorite),
-                  title: Text(l.t('favorites')),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) =>
-                          PlantListPage(data: data, favoritesOnly: true))),
-                ),
-                ListTile(
-                  leading: const Icon(Icons.refresh),
-                  title: Text(l.t('refresh')),
-                  subtitle: data.queuedCount > 0
-                      ? Text('${data.queuedCount} submission(s) waiting to sync')
-                      : null,
-                  onTap: () async {
-                    await data.onRefresh();
-                    if (context.mounted) snack(context, 'Refreshed');
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.school),
-                  title: const Text('Change campus'),
-                  onTap: data.onResetCampus,
-                ),
-              ],
+              ),
             ),
           ),
+          _sectionLabel(l.t('explore')),
+          _group([
+            _row(
+              icon: Icons.eco,
+              title: l.t('database'),
+              subtitle:
+                  '${l.t('speciesCount').replaceAll('{count}', '${data.species.length}')} · ${l.t('plantsCount').replaceAll('{count}', '${data.plants.length}')}',
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => PlantListPage(data: data))),
+            ),
+            _row(
+              icon: Icons.favorite,
+              title: l.t('favorites'),
+              subtitle: l
+                  .t('plantsCount')
+                  .replaceAll('{count}', '${data.favorites.length}'),
+              divider: false,
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) =>
+                      PlantListPage(data: data, favoritesOnly: true))),
+            ),
+          ]),
+          _sectionLabel(l.t('preferences')),
+          _group([
+            _row(
+              icon: Icons.language,
+              title: l.t('language'),
+              trailing: SegmentedButton<int>(
+                style: SegmentedButton.styleFrom(
+                    visualDensity: VisualDensity.compact),
+                segments: const [
+                  ButtonSegment(value: 0, label: Text('EN')),
+                  ButtonSegment(value: 1, label: Text('বাংলা')),
+                ],
+                selected: {data.lang},
+                onSelectionChanged: (v) => data.onLangChange(v.first),
+              ),
+            ),
+            _row(
+              icon: Icons.refresh,
+              title: l.t('refresh'),
+              subtitle: data.queuedCount > 0
+                  ? l.t('waitingSyncSub').replaceAll(
+                      '{count}', '${data.queuedCount}')
+                  : l.t('refreshSub'),
+              onTap: () async {
+                await data.onRefresh();
+                if (context.mounted) snack(context, l.t('refreshed'));
+              },
+            ),
+            _row(
+              icon: Icons.school,
+              title: l.t('changeCampus'),
+              subtitle: l.t('govtEdwardCollegePabna'),
+              divider: false,
+              onTap: data.onResetCampus,
+            ),
+          ]),
           if (data.isAdmin) ...[
-            const SizedBox(height: 10),
-            Card(
-              color: kGreen100,
-              child: ListTile(
-                leading: const Icon(Icons.admin_panel_settings,
-                    color: kGreen800),
-                title: Text('${l.t('admin')} · ${l.t('pendingApprovals')}'),
-                subtitle: Text(
-                    '${data.adminPlants.where((p) => p.isPending || p.isNeedAttention).length} plant(s), '
-                    '${data.adminReports.where((r) => r.status == PlantStatus.pending).length} report(s) waiting'),
-                trailing: const Icon(Icons.chevron_right),
+            _sectionLabel(l.t('admin')),
+            _group([
+              _row(
+                icon: Icons.admin_panel_settings,
+                title: '${l.t('admin')} · ${l.t('pendingApprovals')}',
+                subtitle: l
+                    .t('adminCounts')
+                    .replaceAll(
+                        '{plants}',
+                        '${data.adminPlants.where((p) => p.isPending || p.isNeedAttention).length}')
+                    .replaceAll(
+                        '{reports}',
+                        '${data.adminReports.where((r) => r.status == PlantStatus.pending).length}'),
+                divider: false,
                 onTap: () => Navigator.of(context).push(MaterialPageRoute(
                     builder: (_) => AdminPage(data: data))),
               ),
-            ),
+            ]),
           ],
-          const SizedBox(height: 10),
-          Card(
-            child: Column(
-              children: [
-                ListTile(
-                  leading: const Icon(Icons.info_outline),
-                  title: Text(l.t('about')),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) => AboutPage(data: data))),
-                ),
-                ListTile(
-                  leading: const Icon(Icons.person_outline),
-                  title: Text(l.t('developer')),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) => DeveloperPage(data: data))),
-                ),
-                ListTile(
-                  leading: const Icon(Icons.description_outlined),
-                  title: Text(l.t('license')),
-                  subtitle:
-                      const Text('PolyForm Noncommercial 1.0.0'),
-                  onTap: () => showDialog<void>(
-                    context: context,
-                    builder: (context) => AlertDialog(
-                      title: const Text('License'),
-                      content: const Text(
-                          'PolyForm Noncommercial License 1.0.0 — free for non-commercial use (personal, research, educational) keeping the Required Notice crediting Md Tayhid Hasan. Commercial use requires prior written permission.'),
-                      actions: [
-                        TextButton(
-                            onPressed: () => Navigator.of(context).pop(),
-                            child: const Text('Close')),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
+          _sectionLabel(l.t('appInfo')),
+          _group([
+            _row(
+              icon: Icons.info_outline,
+              title: l.t('about'),
+              subtitle: l
+                  .t('version')
+                  .replaceAll('{version}', kAppVersion),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => AboutPage(data: data))),
             ),
-          ),
-          const SizedBox(height: 16),
+            _row(
+              icon: Icons.person_outline,
+              title: l.t('developer'),
+              subtitle: 'Md Tayhid Hasan',
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => DeveloperPage(data: data))),
+            ),
+            _row(
+              icon: Icons.description_outlined,
+              title: l.t('license'),
+              subtitle: 'PolyForm Noncommercial 1.0.0',
+              divider: false,
+              onTap: () => showDialog<void>(
+                context: context,
+                builder: (context) => AlertDialog(
+                  title: Text(l.t('license')),
+                  content: Text(l.t('licenseSummary')),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        child: Text(l.t('close'))),
+                  ],
+                ),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 22),
           if (data.isSignedIn)
             OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 15),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(999)),
+              ),
               onPressed: () async {
                 await data.repo.signOut();
                 data.onAuthChanged();
@@ -3765,7 +7039,12 @@ class MorePage extends StatelessWidget {
             )
           else
             FilledButton.icon(
-              style: FilledButton.styleFrom(backgroundColor: kGreen700),
+              style: FilledButton.styleFrom(
+                backgroundColor: kGreen700,
+                padding: const EdgeInsets.symmetric(vertical: 15),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(999)),
+              ),
               onPressed: () => Navigator.of(context).push(MaterialPageRoute(
                   builder: (_) =>
                       AuthPage(data: data, onDone: data.onAuthChanged))),
@@ -3801,43 +7080,38 @@ class AboutPage extends StatelessWidget {
           const Text('Campus Flora Explorer',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
-          const Text('Government Edward College, Pabna',
+          Text(data.l.t('govtEdwardCollegePabna'),
               textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.black54)),
+              style: const TextStyle(color: Colors.black54)),
           const SizedBox(height: 16),
-          const Text(
-              'A flora exploration map of Government Edward College, Pabna — search, browse and navigate to campus plants with verified botanical data. Students and staff contribute observations; the admin verifier approves them before they appear on the map, with contributor credit.'),
+          Text(data.l.t('aboutBody')),
           const SizedBox(height: 18),
-          const Text('Data sources & credits',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+          Text(data.l.t('dataSourcesCredits'),
+              style: const TextStyle(
+                  fontSize: 17, fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),
-          _credit(context, 'GBIF',
-              'Species name suggestions, taxonomy and family data.',
+          _credit(context, 'GBIF', data.l.t('gbifDesc'),
               'https://www.gbif.org'),
-          _credit(context, 'iNaturalist',
-              'Species photos and common names, with photographer attribution shown beside each photo.',
+          _credit(context, 'iNaturalist', data.l.t('inatDesc'),
               'https://www.inaturalist.org'),
-          _credit(context, 'Wikipedia',
-              'Bangla/English species descriptions (CC BY-SA).',
+          _credit(context, 'Wikipedia', data.l.t('wikiDesc'),
               'https://www.wikipedia.org'),
           _credit(context, 'POWO — Plants of the World Online (Kew)',
-              'Accepted names and native range reference links.',
-              'https://powo.science.kew.org'),
-          _credit(context, 'OpenStreetMap / Esri',
-              'Map data © OpenStreetMap contributors; satellite imagery © Esri.',
+              data.l.t('powoDesc'), 'https://powo.science.kew.org'),
+          _credit(context, 'OpenStreetMap / Esri', data.l.t('osmDesc'),
               'https://www.openstreetmap.org'),
           const SizedBox(height: 14),
-          const Text('Privacy & limits',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+          Text(data.l.t('privacyLimits'),
+              style: const TextStyle(
+                  fontSize: 17, fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),
-          const Text(
-              'No ads, no analytics. Your profile is visible only to you (and the admin for review). Submitted plants, photos and contributor credit become public after admin approval. Limits: max 3 photos per observation (1 MB each after compression), submission rate limits to stop spam. Sample seed plants are labelled until replaced by field collection.'),
+          Text(data.l.t('privacyBody')),
           const SizedBox(height: 14),
-          const Text('License',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+          Text(data.l.t('license'),
+              style: const TextStyle(
+                  fontSize: 17, fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),
-          const Text(
-              'PolyForm Noncommercial License 1.0.0. Required Notice: Copyright 2026 Md Tayhid Hasan. Commercial use requires prior written permission.'),
+          Text(data.l.t('licenseBody')),
         ],
       ),
     );
@@ -3850,7 +7124,7 @@ class AboutPage extends StatelessWidget {
         leading: const Icon(Icons.link, color: kGreen700),
         title: Text(name, style: const TextStyle(fontWeight: FontWeight.bold)),
         subtitle: Text(desc),
-        onTap: () => openLink(context, url),
+        onTap: () => openLink(context, url, lang: data.lang),
       );
 }
 
@@ -3860,57 +7134,182 @@ class DeveloperPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = data.l;
     return Scaffold(
-      appBar: AppBar(title: Text(data.l.t('developer'))),
       body: ListView(
-        padding: const EdgeInsets.all(20),
+        padding: EdgeInsets.zero,
         children: [
-          Center(
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(22),
-              child: Image.asset('assets/icon/app_icon_1024.png',
-                  width: 96, height: 96, fit: BoxFit.cover),
+          // Header (developer-v2): welcome background, green
+          // overlay, hologram exactly as supplied.
+          SizedBox(
+            height: 350,
+            width: double.infinity,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Image.asset('assets/images/welcome_bg.webp',
+                    fit: BoxFit.cover),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        kGreen900.withOpacity(0.45),
+                        kGreen900.withOpacity(0.72),
+                      ],
+                    ),
+                  ),
+                ),
+                SafeArea(
+                  bottom: false,
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          IconButton(
+                            icon: const Icon(Icons.arrow_back,
+                                color: Colors.white),
+                            onPressed: () =>
+                                Navigator.of(context).maybePop(),
+                          ),
+                          Text(l.t('developer'),
+                              style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.bold)),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Image.asset('assets/logos/developer.png',
+                          height: 148, fit: BoxFit.contain),
+                      const SizedBox(height: 10),
+                      const Text('Md Tayhid Hasan',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 27,
+                              fontWeight: FontWeight.bold,
+                              shadows: [
+                                Shadow(color: Colors.black45, blurRadius: 6)
+                              ])),
+                      const SizedBox(height: 3),
+                      const Text('@tayhidofficial',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                              color: Color(0xFFB9F0C0),
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 4),
+                      Text(l.t('studentDeveloperBangladesh'),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                              color: Colors.white, fontSize: 14.5)),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 14),
-          const Text('Md Tayhid Hasan',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 8),
-          const Text(
-            'Student developer from Bangladesh, combining Botany and Computer Science & Technology. Creator of GPS Camera Pro. Building Campus Flora Explorer to document the plant diversity of Government Edward College, Pabna — and to turn the campus into a living botanical classroom.',
-            textAlign: TextAlign.center,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+            child: Container(
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: const Color(0xFFDCE8DC)),
+              ),
+              child: Text(
+                l.t('developerBioShort'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 15.5, height: 1.5),
+              ),
+            ),
           ),
-          const SizedBox(height: 20),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              _social(context, Icons.code, 'GitHub',
-                  'https://github.com/tayhidofficial'),
-              _social(context, Icons.work, 'LinkedIn',
-                  'https://www.linkedin.com/in/tayhidofficial'),
-              _social(context, Icons.school, 'ORCID',
-                  'https://orcid.org/0009-0000-3300-8736'),
-            ],
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+            child: Row(
+              children: [
+                _social(context, 'assets/logos/icon-github.png', 'GitHub',
+                    'https://github.com/tayhidofficial'),
+                const SizedBox(width: 10),
+                _social(context, 'assets/logos/icon-linkedin.png',
+                    'LinkedIn',
+                    'https://www.linkedin.com/in/tayhidofficial'),
+                const SizedBox(width: 10),
+                _social(context, 'assets/logos/icon-orcid.png', 'ORCID',
+                    'https://orcid.org/0009-0000-3300-8736'),
+                const SizedBox(width: 10),
+                _social(context, 'assets/logos/icon-portfolio.png',
+                    'Portfolio', 'https://tayhidofficial.github.io'),
+              ],
+            ),
           ),
-          const SizedBox(height: 20),
-          const Text('© 2026 Md Tayhid Hasan',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.black54)),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 16),
+              decoration: BoxDecoration(
+                color: kGreen900,
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Column(
+                children: [
+                  Text('Campus Flora Explorer  v$kAppVersion',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 17,
+                          fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 5),
+                  Text('${l.t('freeSource')}${l.t('noAds')}',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                          color: Color(0xFFB9F0C0), fontSize: 13.5)),
+                ],
+              ),
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(20, 16, 20, 32),
+            child: Text('© 2026 Md Tayhid Hasan',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.black54)),
+          ),
         ],
       ),
     );
   }
 
   Widget _social(
-          BuildContext context, IconData icon, String label, String url) =>
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        child: IconButton.filled(
-          style: IconButton.styleFrom(backgroundColor: kGreen700),
-          icon: Icon(icon, color: Colors.white),
-          tooltip: label,
-          onPressed: () => openLink(context, url),
+          BuildContext context, String asset, String label, String url) =>
+      Expanded(
+        child: Material(
+          color: const Color(0xFFEAF7EC),
+          borderRadius: BorderRadius.circular(16),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: () => openLink(context, url, lang: data.lang),
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 2),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: const Color(0xFFCBE6CF)),
+              ),
+              child: Column(
+                children: [
+                  Image.asset(asset, width: 38, height: 38),
+                  const SizedBox(height: 6),
+                  Text(label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 12.5, fontWeight: FontWeight.bold)),
+                ],
+              ),
+            ),
+          ),
         ),
       );
 }

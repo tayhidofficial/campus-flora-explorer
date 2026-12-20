@@ -26,6 +26,18 @@ class PlantInfo {
   final String gbifUrl;
   final String powoUrl;
 
+  /// Full GBIF classification, Kingdom -> Species ('' when unknown).
+  final String gbifKingdom;
+  final String gbifPhylum;
+  final String gbifClass;
+  final String gbifOrder;
+  final String gbifSpecies;
+
+  /// Wikipedia "Uses / medicinal" and "Description / characteristics"
+  /// sections (plain text, capped), '' when the article has none.
+  final String wikiUses;
+  final String wikiFeatures;
+
   const PlantInfo({
     this.wikiExtract = '',
     this.wikiUrl = '',
@@ -38,6 +50,13 @@ class PlantInfo {
     this.gbifGenus = '',
     this.gbifUrl = '',
     this.powoUrl = '',
+    this.gbifKingdom = '',
+    this.gbifPhylum = '',
+    this.gbifClass = '',
+    this.gbifOrder = '',
+    this.gbifSpecies = '',
+    this.wikiUses = '',
+    this.wikiFeatures = '',
   });
 
   bool get isEmpty =>
@@ -55,6 +74,13 @@ class PlantInfo {
         'gbifGenus': gbifGenus,
         'gbifUrl': gbifUrl,
         'powoUrl': powoUrl,
+        'gbifKingdom': gbifKingdom,
+        'gbifPhylum': gbifPhylum,
+        'gbifClass': gbifClass,
+        'gbifOrder': gbifOrder,
+        'gbifSpecies': gbifSpecies,
+        'wikiUses': wikiUses,
+        'wikiFeatures': wikiFeatures,
       };
 
   factory PlantInfo.fromJson(Map<String, dynamic> j) => PlantInfo(
@@ -69,6 +95,13 @@ class PlantInfo {
         gbifGenus: j['gbifGenus'] as String? ?? '',
         gbifUrl: j['gbifUrl'] as String? ?? '',
         powoUrl: j['powoUrl'] as String? ?? '',
+        gbifKingdom: j['gbifKingdom'] as String? ?? '',
+        gbifPhylum: j['gbifPhylum'] as String? ?? '',
+        gbifClass: j['gbifClass'] as String? ?? '',
+        gbifOrder: j['gbifOrder'] as String? ?? '',
+        gbifSpecies: j['gbifSpecies'] as String? ?? '',
+        wikiUses: j['wikiUses'] as String? ?? '',
+        wikiFeatures: j['wikiFeatures'] as String? ?? '',
       );
 }
 
@@ -111,7 +144,7 @@ class PlantInfoService {
     required int lang, // 0 English, 1 Bangla
   }) async {
     final key =
-        'plant_info_${lang}_${scientificName.toLowerCase().replaceAll(' ', '_')}';
+        'plant_info_v2_${lang}_${scientificName.toLowerCase().replaceAll(' ', '_')}';
     final prefs = await SharedPreferences.getInstance();
     final cached = prefs.getString(key);
     if (cached != null) {
@@ -127,8 +160,11 @@ class PlantInfoService {
         ? ''
         : 'https://powo.science.kew.org/results?q=${Uri.encodeQueryComponent(sci)}';
     var wikiExtract = '', wikiUrl = '', wikiLang = '';
+    var wikiUses = '', wikiFeatures = '';
     var inatPhoto = '', inatCredit = '', inatCommon = '', inatUrl = '';
     var gbifFamily = '', gbifGenus = '', gbifUrl = '';
+    var gbifKingdom = '', gbifPhylum = '', gbifClass = '';
+    var gbifOrder = '', gbifSpecies = '';
 
     // Wikipedia: Bangla first when UI is Bangla, else English;
     // scientific name is the most reliable title across languages.
@@ -146,6 +182,47 @@ class PlantInfoService {
           ];
     for (final (code, title) in wikiTries) {
       if (title.trim().isEmpty) continue;
+      // Full plain-text extract first: the complete intro for About,
+      // plus Uses/Description sections when the article has them.
+      try {
+        final uri = Uri.https('$code.wikipedia.org', '/w/api.php', {
+          'action': 'query',
+          'prop': 'extracts',
+          'explaintext': '1',
+          'redirects': '1',
+          'titles': title.trim(),
+          'format': 'json',
+        });
+        final res = await http.get(uri).timeout(_timeout);
+        if (res.statusCode == 200) {
+          final m = Map<String, dynamic>.from(jsonDecode(res.body) as Map);
+          final pages = ((m['query'] as Map?)?['pages'] as Map?) ?? const {};
+          for (final page in pages.values) {
+            if (page is! Map) continue;
+            final full = (page['extract'] ?? '').toString().trim();
+            if (full.isEmpty) continue;
+            final intro = full.split(RegExp(r'\n==')).first.trim();
+            if (intro.isEmpty) continue;
+            wikiExtract = intro;
+            wikiLang = code;
+            final pageTitle = (page['title'] ?? title).toString();
+            wikiUrl =
+                'https://$code.wikipedia.org/wiki/${Uri.encodeComponent(pageTitle.replaceAll(' ', '_'))}';
+            wikiUses = _wikiSection(full, const [
+              'uses', 'use', 'medicinal', 'medicine', 'traditional medicine',
+              'ব্যবহার', 'ঔষধি', 'ভেষজ ব্যবহার',
+            ]);
+            wikiFeatures = _wikiSection(full, const [
+              'description', 'characteristics', 'morphology', 'cultivation',
+              'ecology', 'বর্ণনা', 'বৈশিষ্ট্য', 'চাষ',
+            ]);
+            break;
+          }
+        }
+      } catch (_) {
+        // Fall through to the summary endpoint below.
+      }
+      if (wikiExtract.isNotEmpty) break;
       try {
         final uri = Uri.https('$code.wikipedia.org',
             '/api/rest_v1/page/summary/${Uri.encodeComponent(title.trim().replaceAll(' ', '_'))}');
@@ -214,8 +291,13 @@ class PlantInfoService {
         final res = await http.get(uri).timeout(_timeout);
         if (res.statusCode == 200) {
           final m = Map<String, dynamic>.from(jsonDecode(res.body) as Map);
+          gbifKingdom = (m['kingdom'] ?? '').toString();
+          gbifPhylum = (m['phylum'] ?? '').toString();
+          gbifClass = (m['class'] ?? '').toString();
+          gbifOrder = (m['order'] ?? '').toString();
           gbifFamily = (m['family'] ?? '').toString();
           gbifGenus = (m['genus'] ?? '').toString();
+          gbifSpecies = (m['species'] ?? m['canonicalName'] ?? '').toString();
           final usageKey = m['usageKey'];
           if (usageKey != null) {
             gbifUrl = 'https://www.gbif.org/species/$usageKey';
@@ -238,10 +320,40 @@ class PlantInfoService {
       gbifGenus: gbifGenus,
       gbifUrl: gbifUrl,
       powoUrl: powo,
+      gbifKingdom: gbifKingdom,
+      gbifPhylum: gbifPhylum,
+      gbifClass: gbifClass,
+      gbifOrder: gbifOrder,
+      gbifSpecies: gbifSpecies,
+      wikiUses: wikiUses,
+      wikiFeatures: wikiFeatures,
     );
     if (!info.isEmpty) {
       await prefs.setString(key, jsonEncode(info.toJson()));
     }
     return info;
+  }
+
+  /// Plain-text Wikipedia section whose heading matches one of
+  /// [names] (case-insensitive), capped so the on-device cache and
+  /// the details page stay light. '' when absent.
+  static String _wikiSection(String full, List<String> names) {
+    final heading = RegExp(r'^==+\s*([^=]+?)\s*==+\s*$', multiLine: true);
+    final matches = heading.allMatches(full).toList();
+    for (var i = 0; i < matches.length; i++) {
+      final title = matches[i].group(1)!.trim().toLowerCase();
+      if (!names.any((n) => title == n || title.startsWith('$n '))) {
+        continue;
+      }
+      final start = matches[i].end;
+      final end = i + 1 < matches.length ? matches[i + 1].start : full.length;
+      var body = full.substring(start, end).trim();
+      // Drop any nested sub-headings, keep their text.
+      body = body.replaceAll(RegExp(r'^==+[^=]*==+\s*$', multiLine: true), '');
+      body = body.replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
+      if (body.length > 1400) body = '${body.substring(0, 1400).trim()}…';
+      return body;
+    }
+    return '';
   }
 }
