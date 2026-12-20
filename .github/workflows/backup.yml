@@ -1,0 +1,55 @@
+name: Weekly data backup
+
+# Weekly JSON export of the online database, kept as a workflow
+# artifact (not committed, to avoid repo noise). Download it from
+# the Actions run when needed; artifacts are kept for 90 days.
+#
+# Limitation: this uses the public publishable key, and Row Level
+# Security only lets it read species + APPROVED plants. Pending and
+# rejected submissions are NOT in this backup. A full backup would
+# need an owner-held key stored as a CI secret later. No secret key
+# may ever be committed to this repository.
+
+on:
+  schedule:
+    - cron: "23 4 * * 1" # Mondays 04:23 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SUPABASE_URL: https://podkmwzoavrnxhoupiiy.supabase.co
+  SUPABASE_PUBLISHABLE_KEY: sb_publishable_kSFM3ELxgFiM_HWx_yUrdA_J1l4mUR8
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Export species + approved plants as JSON
+        run: |
+          mkdir -p backup
+          for table in species plants; do
+            if [ "$table" = "plants" ]; then
+              query="select=*&status=eq.approved&order=submitted_at.asc"
+            else
+              query="select=*&order=id.asc"
+            fi
+            code=$(curl -s -o "backup/$table.json" -w "%{http_code}" \
+              "$SUPABASE_URL/rest/v1/$table?$query" \
+              -H "apikey: $SUPABASE_PUBLISHABLE_KEY" \
+              -H "Authorization: Bearer $SUPABASE_PUBLISHABLE_KEY" \
+              -H "Range: 0-9999")
+            echo "$table HTTP $code"
+            test "$code" = "200" -o "$code" = "206"
+            python3 -c "import json;d=json.load(open('backup/$table.json'));print('$table rows:',len(d))"
+          done
+          date -u +"exported_at_utc=%Y-%m-%dT%H:%M:%SZ" > backup/README.txt
+          echo "species + approved plants only (publishable key; pending/rejected excluded by RLS)" >> backup/README.txt
+
+      - name: Upload backup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: campus-flora-backup-${{ github.run_number }}
+          path: backup/
+          retention-days: 90

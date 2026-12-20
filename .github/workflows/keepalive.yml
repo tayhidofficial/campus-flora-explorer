@@ -1,0 +1,32 @@
+name: Supabase keep-alive
+
+# The free Supabase project pauses after ~1 week without activity.
+# One tiny read every 3 days keeps it awake. The publishable key is
+# a public client key (Row Level Security protects the data), so it
+# is safe to keep here — never put a secret key in a workflow.
+
+on:
+  schedule:
+    - cron: "17 3 */3 * *" # every 3 days
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SUPABASE_URL: https://podkmwzoavrnxhoupiiy.supabase.co
+  SUPABASE_PUBLISHABLE_KEY: sb_publishable_kSFM3ELxgFiM_HWx_yUrdA_J1l4mUR8
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Tiny read (approved plants, limit 1)
+        run: |
+          code=$(curl -s -o /tmp/keepalive.json -w "%{http_code}" \
+            "$SUPABASE_URL/rest/v1/plants?select=id&status=eq.approved&limit=1" \
+            -H "apikey: $SUPABASE_PUBLISHABLE_KEY" \
+            -H "Authorization: Bearer $SUPABASE_PUBLISHABLE_KEY")
+          echo "HTTP $code"
+          cat /tmp/keepalive.json
+          test "$code" = "200"
