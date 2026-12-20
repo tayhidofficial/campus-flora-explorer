@@ -361,7 +361,7 @@ class PlantRepository {
     _adminCheckedUid = null;
   }
 
-  /// Sends a 6-digit email code. [createUser] true for signup,
+  /// Sends a email email code. [createUser] true for signup,
   /// false for login of an existing account.
   Future<bool> sendEmailCode(String email,
       {required bool createUser}) async {

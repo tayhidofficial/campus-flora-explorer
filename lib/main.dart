@@ -1001,7 +1001,7 @@ class ProfileFormState extends State<ProfileForm> {
   }
 }
 
-/// Signup (profile -> 6-digit email code) and login (email code by
+/// Signup (profile -> email code) and login (email code by
 /// default, password as a generic alternative). Skip = browse only;
 /// adding/reporting requires an account.
 class AuthPage extends StatefulWidget {
@@ -1062,7 +1062,7 @@ class _AuthPageState extends State<AuthPage> {
     snack(
         context,
         ok
-            ? '6-digit code sent to $email'
+            ? 'Email code sent to $email'
             : 'Could not send code. Check email / try again later');
   }
 
@@ -1134,8 +1134,8 @@ class _AuthPageState extends State<AuthPage> {
           const SizedBox(height: 12),
           Text(
             _signupMode
-                ? 'Create your profile to add plants and track your contributions. A 6-digit code will be emailed — no password needed.'
-                : 'Login with a 6-digit email code. Your profile and contributions will come back on any phone.',
+                ? 'Create your profile to add plants and track your contributions. An email code will be emailed — no password needed.'
+                : 'Login with an email code. Your profile and contributions will come back on any phone.',
             textAlign: TextAlign.center,
             style: const TextStyle(color: Colors.black54),
           ),
@@ -1190,7 +1190,7 @@ class _AuthPageState extends State<AuthPage> {
                     ? 'Please wait…'
                     : (!_signupMode && _usePassword
                         ? 'Sign in'
-                        : 'Send 6-digit code')),
+                        : 'Send email code')),
               ),
             ),
           ] else ...[
@@ -1200,9 +1200,9 @@ class _AuthPageState extends State<AuthPage> {
             TextField(
               controller: _code,
               keyboardType: TextInputType.number,
-              maxLength: 6,
+              maxLength: 8,
               decoration: InputDecoration(
-                labelText: '6-digit code',
+                labelText: 'Email code',
                 border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(14)),
               ),
