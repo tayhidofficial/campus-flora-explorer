@@ -658,7 +658,7 @@ class WelcomePage extends StatelessWidget {
                 ),
                 const Spacer(),
                 const Text(
-                  'v1.1.0 · Md Tayhid Hasan',
+                  'v1.0.0 · Md Tayhid Hasan',
                   style: TextStyle(color: Colors.white54, fontSize: 12),
                 ),
               ],
