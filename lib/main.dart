@@ -560,7 +560,7 @@ class L {
     'statistics': ['Statistics', 'পরিসংখ্যান'],
     'seasonality': ['Seasonality', 'ঋতুভিত্তিক'],
     'statsSource': ['Source: iNaturalist observations', 'সূত্র: iNaturalist পর্যবেক্ষণ'],
-    'Alive': ['Alive', 'জীবিত'], 'Dead': ['Dead', 'মৃত'],
+    'Alive': ['Alive', 'জীবিত'],
     'Cannot Be Determined': ['Cannot Be Determined', 'নির্ধারণ করা যায়নি'],
     'Organism': ['Organism', 'জীব'], 'Track': ['Track', 'পায়ের ছাপ'],
     'Bone': ['Bone', 'হাড়'], 'Scat': ['Scat', 'মল'],
