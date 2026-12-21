@@ -157,6 +157,7 @@ class Plant {
   /// Admin reject reason / need-attention guidance shown to owner.
   final String reviewNote;
   final String reviewedAt;
+  final double? heightM; // approx height metres, pin size
 
   const Plant({
     required this.id,
@@ -180,6 +181,7 @@ class Plant {
     this.photoPaths = const [],
     this.reviewNote = '',
     this.reviewedAt = '',
+    this.heightM,
   });
 
   bool get isApproved => status == PlantStatus.approved;
@@ -215,6 +217,7 @@ class Plant {
     String? threats,
     List<String>? photoPaths,
     String? reviewNote,
+    double? heightM,
   }) =>
       Plant(
         id: id,
@@ -238,6 +241,7 @@ class Plant {
         photoPaths: photoPaths ?? this.photoPaths,
         reviewNote: reviewNote ?? this.reviewNote,
         reviewedAt: reviewedAt,
+        heightM: heightM ?? this.heightM,
       );
 
   Map<String, dynamic> toJson() => {
@@ -262,6 +266,7 @@ class Plant {
         'photoPaths': photoPaths,
         'reviewNote': reviewNote,
         'reviewedAt': reviewedAt,
+        'heightM': heightM,
       };
 
   factory Plant.fromJson(Map<String, dynamic> j) => Plant(
@@ -291,6 +296,7 @@ class Plant {
             .toList(),
         reviewNote: j['reviewNote'] as String? ?? '',
         reviewedAt: j['reviewedAt'] as String? ?? '',
+        heightM: (j['heightM'] as num?)?.toDouble(),
       );
 
   /// Row shape of the Supabase `plants` table (snake_case columns).
@@ -314,6 +320,7 @@ class Plant {
         'local_name': localName,
         'threats': threats,
         'photo_paths': photoPaths,
+        if (heightM != null) 'height_m': heightM,
       };
 
   factory Plant.fromSupabaseRow(Map<String, dynamic> j) => Plant(
@@ -340,6 +347,7 @@ class Plant {
             .toList(),
         reviewNote: j['review_note'] as String? ?? '',
         reviewedAt: j['reviewed_at'] as String? ?? '',
+        heightM: (j['height_m'] as num?)?.toDouble(),
       );
 
   static String encodeList(List<Plant> plants) =>
@@ -385,6 +393,16 @@ class UserProfile {
   final String studentLevel;
   final String gender;
   final String avatar;
+  final String username;
+  final String registrationNo;
+  final String session;
+  final String residence;
+  final String phone;
+  final String bloodGroup;
+  final String address;
+  final String dateOfBirth;
+  final String bio;
+  final String favouritePlant;
 
   const UserProfile({
     required this.id,
@@ -396,6 +414,16 @@ class UserProfile {
     this.studentLevel = '',
     this.gender = '',
     this.avatar = '🌱',
+    this.username = '',
+    this.registrationNo = '',
+    this.session = '',
+    this.residence = '',
+    this.phone = '',
+    this.bloodGroup = '',
+    this.address = '',
+    this.dateOfBirth = '',
+    this.bio = '',
+    this.favouritePlant = '',
   });
 
   Map<String, dynamic> toSupabaseRow() => {
@@ -408,6 +436,23 @@ class UserProfile {
         'student_level': studentLevel,
         'gender': gender,
         'avatar': avatar,
+        'username': username,
+        'registration_no': registrationNo,
+        'session': session,
+        'residence': residence,
+        'phone': phone,
+        'blood_group': bloodGroup,
+        'address': address,
+        'date_of_birth': dateOfBirth,
+        'bio': bio,
+        'favourite_plant': favouritePlant,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      };
+
+  Map<String, dynamic> toCoreRow() => {
+        'id': id, 'email': email, 'college': college,
+        'full_name': fullName, 'department': department, 'role': role,
+        'student_level': studentLevel, 'gender': gender, 'avatar': avatar,
         'updated_at': DateTime.now().toUtc().toIso8601String(),
       };
 
@@ -421,6 +466,16 @@ class UserProfile {
         studentLevel: j['student_level'] as String? ?? '',
         gender: j['gender'] as String? ?? '',
         avatar: j['avatar'] as String? ?? '🌱',
+        username: j['username'] as String? ?? '',
+        registrationNo: j['registration_no'] as String? ?? '',
+        session: j['session'] as String? ?? '',
+        residence: j['residence'] as String? ?? '',
+        phone: j['phone'] as String? ?? '',
+        bloodGroup: j['blood_group'] as String? ?? '',
+        address: j['address'] as String? ?? '',
+        dateOfBirth: j['date_of_birth'] as String? ?? '',
+        bio: j['bio'] as String? ?? '',
+        favouritePlant: j['favourite_plant'] as String? ?? '',
       );
 }
 

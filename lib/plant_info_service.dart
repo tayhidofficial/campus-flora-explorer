@@ -357,3 +357,169 @@ class PlantInfoService {
     return '';
   }
 }
+
+/// One statistics chart: title key + (label, count) bars.
+class StatChart {
+  final String titleEn;
+  final String titleBn;
+  final List<(String, int)> bars;
+  const StatChart(this.titleEn, this.titleBn, this.bars);
+}
+
+/// iNaturalist statistics for a species (fix list 2 item 5):
+/// seasonality histogram + annotation breakdowns. Free, key-less.
+/// Only charts with data are returned. Cached on-device 7 days.
+class SpeciesStats {
+  final List<int> seasonality; // 12 months
+  final List<StatChart> charts;
+  final int taxonId;
+  const SpeciesStats(this.seasonality, this.charts, this.taxonId);
+}
+
+extension SpeciesStatsService on PlantInfoService {
+  Future<SpeciesStats?> fetchStats(String scientificName) async {
+    final sci = scientificName.trim();
+    if (sci.isEmpty) return null;
+    final prefs = await SharedPreferences.getInstance();
+    final key = 'inat_stats_${sci.toLowerCase().replaceAll(' ', '_')}';
+    final cachedAt = prefs.getInt('${key}_at') ?? 0;
+    final cached = prefs.getString(key);
+    if (cached != null &&
+        DateTime.now().millisecondsSinceEpoch - cachedAt <
+            7 * 24 * 3600 * 1000) {
+      try {
+        return _decodeStats(cached);
+      } catch (_) {}
+    }
+    try {
+      final taxaUri = Uri.https('api.inaturalist.org',
+          '/v1/taxa/autocomplete', {'q': sci, 'per_page': '5'});
+      final taxaRes = await http.get(taxaUri).timeout(_timeout);
+      if (taxaRes.statusCode != 200) return null;
+      final taxa =
+          (jsonDecode(taxaRes.body)['results'] as List?) ?? const [];
+      int? taxonId;
+      for (final t in taxa) {
+        final m = Map<String, dynamic>.from(t as Map);
+        if ((m['name'] ?? '').toString().toLowerCase() ==
+            sci.toLowerCase()) {
+          taxonId = (m['id'] as num).toInt();
+          break;
+        }
+      }
+      taxonId ??= taxa.isEmpty
+          ? null
+          : (Map<String, dynamic>.from(taxa.first as Map)['id'] as num)
+              .toInt();
+      if (taxonId == null) return null;
+
+      final histUri = Uri.https('api.inaturalist.org',
+          '/v1/observations/histogram', {
+        'taxon_id': '$taxonId',
+        'interval': 'month_of_year'
+      });
+      final histRes = await http.get(histUri).timeout(_timeout);
+      final months = List<int>.filled(12, 0);
+      if (histRes.statusCode == 200) {
+        final m = (jsonDecode(histRes.body)['results']
+                ?['month_of_year'] as Map?) ??
+            const {};
+        m.forEach((k, v) {
+          final i = int.tryParse(k.toString());
+          if (i != null && i >= 1 && i <= 12) {
+            months[i - 1] = (v as num).toInt();
+          }
+        });
+      }
+
+      // Annotation breakdowns: (term, value, labelEn, labelBn grouped)
+      const groups = <(String, String, int, List<(int, String)>)>[
+        ('Alive or Dead', 'জীবিত না মৃত', 17,
+            [(18, 'Alive'), (19, 'Dead'), (20, 'Cannot Be Determined')]),
+        ('Evidence of Presence', 'উপস্থিতির প্রমাণ', 22,
+            [(24, 'Organism'), (26, 'Track'), (27, 'Bone'), (25, 'Scat')]),
+        ('Life Stage', 'জীবন পর্যায়', 1, [(2, 'Adult'), (8, 'Juvenile')]),
+        ('Sex', 'লিঙ্গ', 9,
+            [(10, 'Female'), (11, 'Male'), (20, 'Cannot Be Determined')]),
+        ('Flowers and Fruits', 'ফুল ও ফল', 12, [
+          (13, 'Flowers'),
+          (14, 'Fruits or Seeds'),
+          (15, 'Flower Buds'),
+          (21, 'No Flowers or Fruits')
+        ]),
+        ('Leaves', 'পাতা', 36, [
+          (37, 'Breaking Leaf Buds'),
+          (38, 'Green Leaves'),
+          (39, 'Colored Leaves'),
+          (40, 'No Live Leaves')
+        ]),
+      ];
+      final charts = <StatChart>[];
+      for (final (titleEn, titleBn, termId, values) in groups) {
+        final counts = await Future.wait(values.map((v) async {
+          try {
+            final uri = Uri.https('api.inaturalist.org',
+                '/v1/observations', {
+              'taxon_id': '$taxonId',
+              'term_id': '$termId',
+              'term_value_id': '${v.$1}',
+              'per_page': '0'
+            });
+            final r = await http.get(uri).timeout(_timeout);
+            if (r.statusCode != 200) return 0;
+            return (jsonDecode(r.body)['total_results'] as num?)?.toInt() ??
+                0;
+          } catch (_) {
+            return 0;
+          }
+        }));
+        final bars = <(String, int)>[
+          for (var i = 0; i < values.length; i++)
+            if (counts[i] > 0) (values[i].$2, counts[i])
+        ];
+        if (bars.isNotEmpty) charts.add(StatChart(titleEn, titleBn, bars));
+      }
+      final stats = SpeciesStats(months, charts, taxonId);
+      await prefs.setString(key, _encodeStats(stats));
+      await prefs.setInt(
+          '${key}_at', DateTime.now().millisecondsSinceEpoch);
+      return stats;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String _encodeStats(SpeciesStats s) => jsonEncode({
+        'months': s.seasonality,
+        'taxonId': s.taxonId,
+        'charts': [
+          for (final c in s.charts)
+            {
+              'en': c.titleEn,
+              'bn': c.titleBn,
+              'bars': [for (final b in c.bars) [b.$1, b.$2]]
+            }
+        ]
+      });
+
+  SpeciesStats _decodeStats(String raw) {
+    final m = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+    return SpeciesStats(
+      ((m['months'] as List?) ?? const [])
+          .map((e) => (e as num).toInt())
+          .toList(),
+      [
+        for (final c in (m['charts'] as List?) ?? const [])
+          StatChart(
+            (c as Map)['en'].toString(),
+            c['bn'].toString(),
+            [
+              for (final b in (c['bars'] as List?) ?? const [])
+                ((b as List)[0].toString(), (b[1] as num).toInt())
+            ],
+          )
+      ],
+      (m['taxonId'] as num?)?.toInt() ?? 0,
+    );
+  }
+}

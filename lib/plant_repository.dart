@@ -172,7 +172,12 @@ class PlantRepository {
         ready = await _uploadPhotos(plant, photoFiles);
       }
       final row = ready.toSupabaseRow()..remove('id');
-      await _db.from('plants').update(row).eq('id', plant.id);
+      try {
+        await _db.from('plants').update(row).eq('id', plant.id);
+      } on PostgrestException {
+        row.remove('height_m');
+        await _db.from('plants').update(row).eq('id', plant.id);
+      }
       return true;
     } catch (_) {
       return false;
@@ -193,7 +198,12 @@ class PlantRepository {
       // Already exists (or not insertable) — the plant insert below
       // is the real test.
     }
-    await _db.from('plants').insert(plant.toSupabaseRow());
+    try {
+      await _db.from('plants').insert(plant.toSupabaseRow());
+    } on PostgrestException {
+      final row = plant.toSupabaseRow()..remove('height_m');
+      await _db.from('plants').insert(row);
+    }
   }
 
   /// Admin-only (enforced by RLS): approve or reject a submission
@@ -410,7 +420,35 @@ class PlantRepository {
       await _db.from('profiles').upsert(profile.toSupabaseRow());
       return true;
     } catch (_) {
-      return false;
+      // Degrade if migration-2026-12-21 columns are not applied yet:
+      // core profile still saves, extended fields wait for migration.
+      try {
+        await _db.from('profiles').upsert(profile.toCoreRow());
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+  }
+
+  /// Photo species ID via Supabase Edge Function `identify-plant`.
+  /// The Pl@ntNet key lives only in the function secret; no key in
+  /// app code. Returns [] gracefully when the function/key is not
+  /// deployed yet, so manual search remains the fallback.
+  Future<List<Map<String, dynamic>>> identifyPlantPhoto(
+      List<int> jpegBytes) async {
+    try {
+      final res = await _db.functions.invoke('identify-plant',
+          body: {'imageBase64': base64Encode(jpegBytes)});
+      final data = res.data;
+      if (data is Map && data['results'] is List) {
+        return (data['results'] as List)
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList();
+      }
+      return [];
+    } catch (_) {
+      return [];
     }
   }
 
