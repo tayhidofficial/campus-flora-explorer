@@ -421,19 +421,24 @@ class PlantRepository {
       return r == true;
     } catch (_) { return null; }
   }
+  /// Fast single upsert (no extra verify fetch). Falls back to core
+  /// columns only if optional columns are missing in the DB.
   Future<bool> saveProfile(UserProfile profile) async {
-    for (final row in [profile.toSupabaseRow(), profile.toCoreRow()]) {
+    try {
+      await _db.from('profiles').upsert(profile.toSupabaseRow()).select('id').single().timeout(const Duration(seconds: 10));
+      return true;
+    } catch (_) {
       try {
-        await _db.from('profiles').upsert(row).select().single();
-        final saved = await fetchProfile();
-        if (saved != null && saved.fullName == profile.fullName) return true;
-      } catch (_) {}
-      try {
-        await _db.from('profiles').update(row..remove('id')).eq('id', profile.id).select().single();
+        await _db.from('profiles').upsert(profile.toCoreRow()).select('id').single().timeout(const Duration(seconds: 10));
         return true;
-      } catch (_) {}
+      } catch (_) { return false; }
     }
-    return false;
+  }
+  /// Username -> account email via server RPC (migration fix4).
+  Future<String?> emailForUsername(String username) async {
+    try { final r = await _db.rpc('username_email', params: {'p_username': username.trim()});
+      final e = (r ?? '').toString().trim(); return e.contains('@') ? e : null;
+    } catch (_) { return null; }
   }
 
   /// Photo species ID via Supabase Edge Function `identify-plant`.

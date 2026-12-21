@@ -36,13 +36,13 @@ Future<void> main() async {
   runApp(const FloraApp());
 }
 
-const String kAppVersion = '1.2.0';
+const String kAppVersion = '1.3.0';
 
 /// CARTO basemap key placeholder. Empty = keyless fallback tiles
 /// (OpenStreetMap / Esri reference labels) so no "API KEY REQUIRED"
 /// watermark ever shows. Paste a free CARTO basemap key here to use
 /// CARTO Voyager + labels; the key is a public tile key, quota only.
-const String kCartoApiKey = '';
+const String kCartoApiKey = 'cb1_5tg3_1_79bd7e7227c44a21becf41e8';
 String cartoTile(String style) => kCartoApiKey.isEmpty
     ? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
     : 'https://{s}.basemaps.cartocdn.com/$style/{z}/{x}/{y}.png?api_key=$kCartoApiKey';
@@ -637,6 +637,18 @@ class L {
     'heightMedium': ['Medium (1–5 m)', 'মাঝারি (১–৫ মিটার)'],
     'heightLarge': ['Large tree (over 5 m)', 'বড় গাছ (৫ মিটারের বেশি)'],
     'required': ['Required', 'আবশ্যক'],
+    'updateApp': ['Update app', 'অ্যাপ আপডেট'],
+    'noUpdateAvailable': ['No update available', 'কোনো আপডেট নেই'],
+    'youHaveLatest': ['You have the latest version', 'আপনার কাছে সর্বশেষ সংস্করণ আছে'],
+    'appFeatures': ['Application features', 'অ্যাপের বৈশিষ্ট্য'],
+    'checkAgain': ['Check again', 'আবার চেক করুন'],
+    'emailOrUsername': ['Email or username', 'ইমেইল বা ব্যবহারকারীর নাম'],
+    'usernameNotFound': ['Username not found', 'ব্যবহারকারীর নাম পাওয়া যায়নি'],
+    'codeSentToAccountEmail': ['Code sent to your account email', 'আপনার অ্যাকাউন্টের ইমেইলে কোড পাঠানো হয়েছে'],
+    'cropRatio': ['Crop ratio', 'ক্রপ অনুপাত'],
+    'verifiable': ['Verifiable', 'যাচাইযোগ্য'],
+    'researchGrade': ['Research Grade', 'গবেষণা মান'],
+    'heading': ['Heading', 'দিক'],
   };
 }
 
@@ -776,6 +788,43 @@ class _UpdateInfo {
       : (sizeBytes! / (1024 * 1024)).toStringAsFixed(1);
 }
 
+bool _isNewer(String candidate, String current) {
+  List<int> parts(String v) => v.split(RegExp(r'[-+]')).first.split('.').map((e) => int.tryParse(e) ?? 0).toList();
+  final a = parts(candidate), b = parts(current);
+  for (var i = 0; i < 3; i++) { final av = i < a.length ? a[i] : 0, bv = i < b.length ? b[i] : 0; if (av != bv) return av > bv; }
+  return false;
+}
+Future<({_UpdateState state, _UpdateInfo? info})> checkForAppUpdate() async {
+  const unknown = (state: _UpdateState.unknown, info: null);
+  for (var attempt = 0; attempt < 2; attempt++) {
+    try {
+      final response = await http.get(Uri.parse('https://api.github.com/repos/tayhidofficial/campus-flora-explorer/releases/latest'),
+        headers: const {'Accept': 'application/vnd.github+json', 'User-Agent': 'CampusFloraExplorer'}).timeout(const Duration(seconds: 8));
+      if (response.statusCode != 200) continue;
+      final json = jsonDecode(response.body);
+      if (json is! Map<String, dynamic>) continue;
+      final version = ((json['tag_name'] as String?) ?? '').trim().replaceFirst(RegExp(r'^[vV]'), '');
+      if (version.isEmpty) continue;
+      if (!_isNewer(version, kAppVersion)) return (state: _UpdateState.latest, info: null);
+      String? downloadUrl; int? sizeBytes;
+      final assets = json['assets'];
+      if (assets is List) for (final asset in assets) {
+        if (asset is! Map<String, dynamic>) continue;
+        final name = asset['name'] as String? ?? '';
+        if (name == 'CampusFloraExplorer.apk' || (downloadUrl == null && name.toLowerCase().endsWith('.apk'))) {
+          downloadUrl = asset['browser_download_url'] as String?;
+          if (asset['size'] is int) sizeBytes = asset['size'] as int;
+          if (name == 'CampusFloraExplorer.apk') break;
+        }
+      }
+      downloadUrl ??= json['html_url'] as String?;
+      if (downloadUrl == null || downloadUrl.isEmpty) continue;
+      return (state: _UpdateState.available, info: _UpdateInfo(version, downloadUrl, notes: (json['body'] as String? ?? '').trim(), sizeBytes: sizeBytes));
+    } catch (_) {}
+  }
+  return unknown;
+}
+
 class _FloraAppState extends State<FloraApp> {
   final PlantRepository _repo = PlantRepository();
   final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
@@ -859,7 +908,7 @@ class _FloraAppState extends State<FloraApp> {
     final started = DateTime.now();
     // Update check runs in parallel with the welcome preload; any
     // failure (offline, rate limit, bad payload) is silent.
-    final updateFuture = _checkForUpdate();
+    final updateFuture = checkForAppUpdate();
     updateFuture.then((result) {
       if (mounted && _loading) {
         setState(() {
@@ -2138,8 +2187,10 @@ class _AuthPageState extends State<AuthPage> {
     } else {
       email = _loginEmail.text.trim().toLowerCase();
       if (!email.contains('@')) {
-        snack(context, widget.data.l.t('enterEmail'));
-        return;
+        final resolved = await widget.data.repo.emailForUsername(email);
+        if (!mounted) return;
+        if (resolved == null) { snack(context, widget.data.l.t('usernameNotFound')); return; }
+        email = resolved;
       }
     }
     setState(() => _busy = true);
@@ -2158,7 +2209,7 @@ class _AuthPageState extends State<AuthPage> {
         ok
             ? widget.data.l
                 .t('codeSentToEmail')
-                .replaceAll('{email}', email)
+                .replaceAll('{email}', _signupMode ? email : '•••')
             : widget.data.l.t('couldNotSendCode'));
   }
 
@@ -2188,13 +2239,14 @@ class _AuthPageState extends State<AuthPage> {
   }
 
   Future<void> _passwordLogin() async {
-    if (!_loginEmail.text.contains('@') || _password.text.isEmpty) {
+    if (_loginEmail.text.trim().isEmpty || _password.text.isEmpty) {
       snack(context, widget.data.l.t('enterEmailPassword'));
       return;
     }
     setState(() => _busy = true);
-    final ok = await widget.data.repo
-        .passwordLogin(_loginEmail.text, _password.text);
+    var loginId = _loginEmail.text.trim();
+    if (!loginId.contains('@')) loginId = await widget.data.repo.emailForUsername(loginId) ?? loginId;
+    final ok = await widget.data.repo.passwordLogin(loginId, _password.text);
     if (!mounted) return;
     setState(() => _busy = false);
     if (ok) {
@@ -2243,7 +2295,7 @@ class _AuthPageState extends State<AuthPage> {
                 keyboardType: TextInputType.emailAddress,
                 onChanged: (_) => setState(() {}),
                 decoration: InputDecoration(
-                  labelText: l.t('email'),
+                  labelText: l.t('emailOrUsername'),
                   border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(14)),
                 ),
@@ -2289,7 +2341,7 @@ class _AuthPageState extends State<AuthPage> {
             ),
           ] else ...[
             Text(
-                l.t('codeSentTo').replaceAll('{email}', _pendingEmail),
+                l.t('codeSentToAccountEmail'),
                 style: const TextStyle(fontWeight: FontWeight.bold)),
             const SizedBox(height: 12),
             TextField(
@@ -3646,6 +3698,9 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
   double? _remainingM;
   double? _remainingS;
   String _nextTurn = '';
+  double _heading = 0;
+  double _mapRotation = 0;
+  AnimationController? _rotateAnim;
   StreamSubscription<Position>? _posSub;
   bool _arrivedShown = false;
   DateTime _lastReroute = DateTime.fromMillisecondsSinceEpoch(0);
@@ -3706,6 +3761,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
   void dispose() {
     _posSub?.cancel();
     _moveAnim?.dispose();
+    _rotateAnim?.dispose();
     _search.dispose();
     super.dispose();
   }
@@ -3749,7 +3805,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
       final pos = await Geolocator.getCurrentPosition(
           locationSettings: const LocationSettings(accuracy: LocationAccuracy.medium, timeLimit: Duration(seconds: 8)));
       if (!mounted) return last != null;
-      setState(() => _myPos = LatLng(pos.latitude, pos.longitude));
+      setState(() { _myPos = LatLng(pos.latitude, pos.longitude); if (pos.heading >= 0) _heading = pos.heading; });
       if (move) _animatedMove(_myPos!, 17.5);
       return true;
     } catch (_) {
@@ -3778,6 +3834,17 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
     });
     _moveAnim!.forward();
   }
+
+  void _resetNorth() {
+    final begin = _controller.camera.rotation;
+    var delta = -begin % 360; if (delta > 180) delta -= 360;
+    _rotateAnim?.dispose();
+    _rotateAnim = AnimationController(vsync: this, duration: const Duration(milliseconds: 650));
+    final anim = CurvedAnimation(parent: _rotateAnim!, curve: Curves.easeInOutCubic);
+    anim.addListener(() => _controller.rotate(begin + delta * anim.value));
+    _rotateAnim!.forward();
+  }
+  String get _cardinal { const d=['N','NE','E','SE','S','SW','W','NW']; return d[((_heading+22.5)%360/45).floor()]; }
 
   // ---- Walking route (OSRM foot profile, key-less) ----
 
@@ -3866,7 +3933,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
     try {
       _controller.fitCamera(CameraFit.bounds(
         bounds: LatLngBounds.fromPoints(points),
-        padding: const EdgeInsets.fromLTRB(44, 130, 44, 300),
+        padding: const EdgeInsets.fromLTRB(44, 90, 44, 150),
       ));
     } catch (_) {
       // Map not laid out yet; the route is still drawn.
@@ -3965,6 +4032,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
     final remaining = _remainingAlongRoute(here, dest);
     setState(() {
       _myPos = here;
+      if (pos.heading >= 0) _heading = pos.heading;
       _remainingM = remaining;
       _remainingS = (_routeDistanceM > 0 && _routeDurationS > 0)
           ? _routeDurationS * remaining / _routeDistanceM
@@ -4274,8 +4342,8 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
               minZoom: 14,
               maxZoom: 19,
               onPositionChanged: (camera, _) {
-                if ((camera.zoom - _zoom).abs() > 0.05) {
-                  setState(() => _zoom = camera.zoom);
+                if ((camera.zoom - _zoom).abs() > 0.05 || (camera.rotation - _mapRotation).abs() > 0.5) {
+                  setState(() { _zoom = camera.zoom; _mapRotation = camera.rotation; });
                 }
               },
             ),
@@ -4417,7 +4485,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
               ),
             ],
           ),
-          Positioned(
+          if (!_navActive) Positioned(
             top: 10,
             left: 12,
             right: 12,
@@ -4475,12 +4543,18 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
                       const TextStyle(fontSize: 9, color: Colors.black87)),
             ),
           ),
-          Positioned(right: 12, bottom: (_selected == null ? 90 : _navigating ? 285 : 215) + 58,
-            child: FloatingActionButton.small(heroTag: 'compass', backgroundColor: Colors.white, foregroundColor: kGreen700,
-              onPressed: () => _controller.rotate(0), child: const Icon(Icons.explore_outlined))),
+          Positioned(right: 12, bottom: (_selected == null ? 86 : _navActive ? 92 : _navigating ? 205 : 150) + 62,
+            child: Material(color: Colors.white, elevation: 3, borderRadius: BorderRadius.circular(24),
+              child: InkWell(borderRadius: BorderRadius.circular(24), onTap: _resetNorth,
+                child: SizedBox(width: 52, height: 52, child: Stack(alignment: Alignment.center, children: [
+                  AnimatedRotation(turns: -_mapRotation / 360, duration: const Duration(milliseconds: 300), curve: Curves.easeOut,
+                    child: const Icon(Icons.navigation, color: Colors.red, size: 24)),
+                  const Positioned(top: 2, child: Text('N', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Colors.red))),
+                  Positioned(bottom: 2, child: Text('${_heading.round()}° $_cardinal', style: const TextStyle(fontSize: 8.5, fontWeight: FontWeight.w700, color: kGreen800))),
+                ]))))),
           Positioned(
             right: 12,
-            bottom: _selected == null ? 90 : _navigating ? 285 : 215,
+            bottom: _selected == null ? 86 : _navActive ? 92 : _navigating ? 205 : 150,
             child: FloatingActionButton.small(
               heroTag: 'locate',
               backgroundColor: Colors.white,
@@ -4493,7 +4567,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
             Positioned(
               left: 12,
               right: 12,
-              bottom: 84,
+              bottom: 10,
               child: _navigating
                   ? _directionsCard(context, _selected!)
                   : _selectedCard(context, _selected!, origin),
@@ -4584,6 +4658,23 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
     final l = data.l;
     final s = data.speciesOf(p);
     final minutes = math.max(1, (_routeDurationS / 60).round());
+    if (_navActive) {
+      final remainMin = math.max(1, ((_remainingS ?? _routeDurationS) / 60).round());
+      return Card(elevation: 8, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        child: Padding(padding: const EdgeInsets.fromLTRB(14, 10, 10, 10), child: Row(children: [
+          Container(padding: const EdgeInsets.all(9), decoration: BoxDecoration(color: kGreen800, borderRadius: BorderRadius.circular(12)),
+            child: const Icon(Icons.turn_right, color: Colors.white, size: 22)),
+          const SizedBox(width: 10),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Text(_nextTurn.isEmpty ? '${s.englishName} · ${s.banglaName}' : _nextTurn, maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+            Text('${formatDistance(_remainingM ?? _routeDistanceM)} · $remainMin ${l.t('minWalk')} · ${l.t('heading')} ${_heading.round()}° $_cardinal',
+              style: const TextStyle(color: kGreen700, fontWeight: FontWeight.w700, fontSize: 12.5)),
+          ])),
+          FilledButton.icon(style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700, visualDensity: VisualDensity.compact),
+            onPressed: _stopActive, icon: const Icon(Icons.stop, size: 17), label: Text(l.t('stopNavigation'))),
+        ])));
+    }
     return Card(
       elevation: 6,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
@@ -4718,6 +4809,34 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
   }
 }
 
+class _SeasonalityPainter extends CustomPainter {
+  final List<int> verifiable; final List<int> research; final List<String> months; final int currentMonth;
+  const _SeasonalityPainter(this.verifiable, this.research, this.months, this.currentMonth);
+  @override void paint(Canvas canvas, Size size) {
+    final maxV = [...verifiable, ...research].fold<int>(1, (a,b)=>b>a?b:a).toDouble();
+    const left=42.0, right=8.0, top=8.0, bottom=24.0;
+    final w=size.width-left-right, h=size.height-top-bottom;
+    Offset pt(List<int> d,int i)=>Offset(left+w*i/11, top+h*(1-(i<d.length?d[i]:0)/maxV));
+    final grid=Paint()..color=Colors.black12..strokeWidth=1;
+    final tp=TextPainter(textDirection: TextDirection.ltr);
+    for(var i=0;i<=4;i++){final y=top+h*i/4; canvas.drawLine(Offset(left,y),Offset(size.width-right,y),grid);
+      tp.text=TextSpan(text:'${(maxV*(4-i)/4).round()}',style:const TextStyle(fontSize:9,color:Colors.black54)); tp.layout(); tp.paint(canvas,Offset(left-tp.width-4,y-5));}
+    void series(List<int> d, Color c, bool fill){
+      if(d.isEmpty) return; final path=Path()..moveTo(pt(d,0).dx,pt(d,0).dy);
+      for(var i=1;i<12;i++){final a=pt(d,i-1),b=pt(d,i); path.cubicTo((a.dx+b.dx)/2,a.dy,(a.dx+b.dx)/2,b.dy,b.dx,b.dy);}
+      if(fill){final f=Path.from(path)..lineTo(left+w,top+h)..lineTo(left,top+h)..close();
+        canvas.drawPath(f,Paint()..color=c.withValues(alpha:.35));}
+      canvas.drawPath(path,Paint()..color=c..style=PaintingStyle.stroke..strokeWidth=2);
+      for(var i=0;i<12;i++) canvas.drawCircle(pt(d,i),3,Paint()..color=c);
+    }
+    series(verifiable, Colors.grey.shade500, false);
+    series(research, const Color(0xFF74AC00), true);
+    final cx=left+w*(currentMonth-1)/11;
+    canvas.drawLine(Offset(cx,top),Offset(cx,top+h),Paint()..color=Colors.deepOrange..strokeWidth=2);
+    for(var i=0;i<12;i++){tp.text=TextSpan(text:months[i],style:const TextStyle(fontSize:9)); tp.layout(); tp.paint(canvas,Offset(left+w*i/11-tp.width/2,size.height-16));}
+  }
+  @override bool shouldRepaint(covariant _SeasonalityPainter o)=>o.verifiable!=verifiable||o.research!=research;
+}
 class PlantPhotoStrip extends StatelessWidget {
   final AppData data;
   final Plant plant;
@@ -5004,33 +5123,16 @@ class _PlantDetailsPageState extends State<PlantDetailsPage> {
                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: _statsTab == i ? kGreen800 : Colors.black54))))),
         ])),
         const SizedBox(height: 12),
-        if (_statsTab == 0) SizedBox(
-          height: 110,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              for (var i = 0; i < 12; i++)
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      Container(
-                        margin: const EdgeInsets.symmetric(horizontal: 2),
-                        height: 8 + 72 * stats.seasonality[i] / maxMonth,
-                        decoration: BoxDecoration(
-                          color: kGreen700,
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(monthNames[i],
-                          style: const TextStyle(fontSize: 9)),
-                    ],
-                  ),
-                ),
-            ],
-          ),
-        ),
+        if (_statsTab == 0) ...[
+          SizedBox(height: 190, child: CustomPaint(size: Size.infinite,
+            painter: _SeasonalityPainter(stats.seasonality, stats.researchGrade, monthNames, DateTime.now().month))),
+          const SizedBox(height: 6),
+          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Container(width: 12, height: 12, color: Colors.grey.shade400), const SizedBox(width: 5), Text(l.t('verifiable')),
+            const SizedBox(width: 18),
+            Container(width: 12, height: 12, color: const Color(0xFF74AC00)), const SizedBox(width: 5), Text(l.t('researchGrade')),
+          ]),
+        ],
         if (_statsTab > 0 && _statsTab <= stats.charts.length) for (final chart in [stats.charts[_statsTab - 1]]) ...[
           const SizedBox(height: 16),
           Text(widget.data.lang == 1 ? chart.titleBn : chart.titleEn,
@@ -5086,9 +5188,8 @@ class _PlantDetailsPageState extends State<PlantDetailsPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                SizedBox(
-                  height: 190,
-                  width: double.infinity,
+                AspectRatio(
+                  aspectRatio: 0.82,
                   child: p.allPhotoPaths.isNotEmpty
                       ? PlantUserPhoto(
                           data: data,
@@ -5140,14 +5241,13 @@ class _PlantDetailsPageState extends State<PlantDetailsPage> {
               ],
             ),
           ),
-          Container(width: 1, height: 190, color: Colors.white),
+          Container(width: 1, color: Colors.white),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                SizedBox(
-                  height: 190,
-                  width: double.infinity,
+                AspectRatio(
+                  aspectRatio: 0.82,
                   child: _loadingInfo
                       ? Container(
                           color: kGreen100,
@@ -5158,8 +5258,7 @@ class _PlantDetailsPageState extends State<PlantDetailsPage> {
                       : (info != null && info.inatPhotoUrl.isNotEmpty)
                           ? Image.network(
                               info.inatPhotoUrl,
-                              height: 190,
-                              width: double.infinity,
+                              width: double.infinity, height: double.infinity,
                               fit: BoxFit.cover,
                               errorBuilder: (_, __, ___) => Container(
                                 color: kGreen100,
@@ -5220,6 +5319,7 @@ class _PlantDetailsPageState extends State<PlantDetailsPage> {
 
   Widget _infoGrid(Plant p, Species s, double d) {
     final l = widget.data.l;
+    const palette = [Color(0xFFE3F2E2), Color(0xFFFFF3D6), Color(0xFFE1F0FF), Color(0xFFFFE6EC), Color(0xFFEDE7FF), Color(0xFFE0F5F1), Color(0xFFFFEEDD), Color(0xFFE8F6DF)];
     final tiles = <(IconData, String, String)>[
       (Icons.account_tree_outlined, l.t('family'), s.family),
       (Icons.eco_outlined, l.t('habit'), l.t(s.habit)),
@@ -5254,7 +5354,7 @@ class _PlantDetailsPageState extends State<PlantDetailsPage> {
         return Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
           decoration: BoxDecoration(
-            color: kGreen100.withValues(alpha: 0.55),
+            color: palette[i % palette.length],
             borderRadius: BorderRadius.circular(14),
           ),
           child: Row(
@@ -6088,6 +6188,45 @@ class FamilyListPage extends StatelessWidget {
   return (null, null, null);
 }
 
+class _PickMapPage extends StatefulWidget {
+  final AppData data; final LatLng initial;
+  const _PickMapPage({required this.data, required this.initial});
+  @override State<_PickMapPage> createState() => _PickMapPageState();
+}
+class _PickMapPageState extends State<_PickMapPage> {
+  late LatLng _point = widget.initial;
+  _MapType _type = _MapType.standard; bool _labels = true;
+  TileLayer get _base => switch (_type) {
+    _MapType.satellite => TileLayer(urlTemplate: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', userAgentPackageName: 'com.tayhidofficial.campus_flora_explorer', maxNativeZoom: 18),
+    _MapType.terrain => TileLayer(urlTemplate: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', subdomains: const ['a','b','c'], userAgentPackageName: 'com.tayhidofficial.campus_flora_explorer', maxNativeZoom: 17),
+    _MapType.standard => TileLayer(urlTemplate: cartoTile('rastertiles/voyager'), subdomains: const ['a','b','c','d'], userAgentPackageName: 'com.tayhidofficial.campus_flora_explorer', maxNativeZoom: 19),
+  };
+  @override Widget build(BuildContext context) {
+    final l = widget.data.l;
+    return Scaffold(appBar: AppBar(title: Text(l.t('pickOnMap'))), body: Stack(children: [
+      FlutterMap(options: MapOptions(initialCenter: _point, initialZoom: 18,
+        onTap: (_, p) => setState(() => _point = p)), // exact tapped point, no centre sync
+        children: [_base,
+          if (_labels && _type != _MapType.standard) TileLayer(urlTemplate: labelsTile, subdomains: const ['a','b','c','d'], userAgentPackageName: 'com.tayhidofficial.campus_flora_explorer', maxNativeZoom: 19),
+          MarkerLayer(markers: [Marker(point: _point, width: 48, height: 48, alignment: Alignment.bottomCenter,
+            child: const Icon(Icons.location_on, color: Colors.red, size: 48))]),
+        ]),
+      Positioned(top: 10, left: 10, right: 10, child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
+        for (final (t, key) in [(_MapType.standard,'defaultMap'),(_MapType.satellite,'satellite'),(_MapType.terrain,'terrain')])
+          Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(label: Text(l.t(key)), selected: _type == t, onSelected: (_) => setState(() => _type = t))),
+        FilterChip(label: Text(l.t('labels')), selected: _labels, onSelected: (v) => setState(() => _labels = v)),
+      ]))),
+      Positioned(left: 12, right: 12, bottom: 18, child: Column(children: [
+        Material(borderRadius: BorderRadius.circular(12), color: Colors.white, child: Padding(padding: const EdgeInsets.all(10),
+          child: Text('${l.t('tapMapPoint')}\n${_point.latitude.toStringAsFixed(5)}, ${_point.longitude.toStringAsFixed(5)}', textAlign: TextAlign.center))),
+        const SizedBox(height: 10),
+        SizedBox(width: double.infinity, child: FilledButton(style: FilledButton.styleFrom(backgroundColor: kGreen700, padding: const EdgeInsets.symmetric(vertical: 15)),
+          onPressed: () => Navigator.of(context).pop(_point), child: Text(l.t('useThisPoint')))),
+      ])),
+    ]));
+  }
+}
+
 class AddPlantPage extends StatefulWidget {
   final AppData data;
 
@@ -6122,6 +6261,7 @@ class _AddPlantPageState extends State<AddPlantPage> {
   String _gpsNoteKey = 'campusCentreNote';
   int? _gpsAccuracy;
   final List<String> _photoFiles = [];
+  final List<double> _photoAspects = [];
   List<SpeciesSuggestion> _suggestions = [];
   final _speciesSearch = TextEditingController();
   final _observedAt = TextEditingController();
@@ -6199,13 +6339,13 @@ class _AddPlantPageState extends State<AddPlantPage> {
       var bestSize = 1 << 62;
       const steps = <(int, int, int)>[
         // (quality, minWidth, minHeight) for the fixed 4:3 crop
-        (82, 1440, 1080),
-        (74, 1440, 1080),
-        (66, 1280, 960),
-        (58, 1280, 960),
-        (50, 1024, 768),
-        (42, 1024, 768),
-        (36, 800, 600),
+        (82, 1200, 1600),
+        (74, 1200, 1600),
+        (66, 1050, 1400),
+        (58, 1050, 1400),
+        (50, 900, 1200),
+        (42, 900, 1200),
+        (36, 750, 1000),
       ];
       for (var i = 0; i < steps.length; i++) {
         final (quality, minW, minH) = steps[i];
@@ -6234,35 +6374,29 @@ class _AddPlantPageState extends State<AddPlantPage> {
     }
   }
 
-  /// Fixed 4:3 crop after picking. Returns null when the user
-  /// cancels the crop, so an uncropped photo is never added.
+  double _lastCropAspect = 0.75;
   Future<String?> _cropPhoto(String path) async {
+    final ratio = await showModalBottomSheet<double>(context: context, builder: (c) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
+      ListTile(title: Text(widget.data.l.t('cropRatio'), style: const TextStyle(fontWeight: FontWeight.bold))),
+      ListTile(leading: const Icon(Icons.crop_square), title: const Text('1:1'), onTap: () => Navigator.pop(c, 1.0)),
+      ListTile(leading: const Icon(Icons.crop_portrait), title: const Text('3:4'), onTap: () => Navigator.pop(c, 0.75)),
+    ])));
+    if (ratio == null) return null;
+    _lastCropAspect = ratio;
     try {
       final cropped = await ImageCropper().cropImage(
         sourcePath: path,
-        aspectRatio: const CropAspectRatio(ratioX: 4, ratioY: 3),
+        aspectRatio: CropAspectRatio(ratioX: ratio == 1 ? 1 : 3, ratioY: ratio == 1 ? 1 : 4),
         uiSettings: [
-          AndroidUiSettings(
-            toolbarTitle: widget.data.l.t('cropPhoto'),
-            toolbarColor: kGreen800,
-            toolbarWidgetColor: Colors.white,
-            activeControlsWidgetColor: kGreen700,
-            initAspectRatio: CropAspectRatioPreset.ratio4x3,
-            lockAspectRatio: true,
-          ),
-          IOSUiSettings(
-            title: widget.data.l.t('cropPhoto'),
-            aspectRatioLockEnabled: true,
-            resetAspectRatioEnabled: false,
-          ),
+          AndroidUiSettings(toolbarTitle: widget.data.l.t('cropPhoto'), toolbarColor: kGreen800,
+            toolbarWidgetColor: Colors.white, activeControlsWidgetColor: kGreen700,
+            initAspectRatio: ratio == 1 ? CropAspectRatioPreset.square : CropAspectRatioPreset.original,
+            lockAspectRatio: true),
+          IOSUiSettings(title: widget.data.l.t('cropPhoto'), aspectRatioLockEnabled: true, resetAspectRatioEnabled: false),
         ],
       );
       return cropped?.path;
-    } catch (_) {
-      // Cropper unavailable on this device: keep the picked photo,
-      // compression below still enforces the size cap.
-      return path;
-    }
+    } catch (_) { return path; }
   }
 
   Future<void> _pickPhotos() async {
@@ -6340,6 +6474,7 @@ class _AddPlantPageState extends State<AddPlantPage> {
           if (mounted) snack(context, widget.data.l.t('photoTooLarge'));
         } else {
           _photoFiles.add(compressed);
+          _photoAspects.add(_lastCropAspect);
           _identifyFromPhoto(compressed);
         }
       }
@@ -6364,115 +6499,40 @@ class _AddPlantPageState extends State<AddPlantPage> {
     }
   }
 
-  void _applySuggestion(String scientific, String family,
-      {String english = ''}) {
-    // Match an existing campus species first.
+  Future<void> _applySuggestion(String scientific, String family, {String english = ''}) async {
     for (final sp in widget.data.species) {
       if (sp.scientificName.toLowerCase() == scientific.toLowerCase()) {
-        setState(() {
-          _speciesId = sp.id;
+        setState(() { _speciesId = sp.id; _newSpecies = false;
           _speciesSearch.text = '${sp.englishName} · ${sp.banglaName}';
-          _suggestions = [];
-          _photoSuggestions = [];
-        });
+          _english.text = sp.englishName; _bangla.text = sp.banglaName;
+          _scientific.text = sp.scientificName; _family.text = sp.family; _habit = sp.habit;
+          _suggestions = []; _photoSuggestions = []; });
         return;
       }
     }
-    setState(() {
-      _speciesId = null;
-      _newSpecies = true;
-      _scientific.text = scientific;
+    setState(() { _speciesId = null; _newSpecies = true; _scientific.text = scientific;
       if (family.isNotEmpty) _family.text = family;
-      final low = '$english $scientific'.toLowerCase();
-      _habit = low.contains('grass') || low.contains('herb') ? 'Herb' : low.contains('vine') || low.contains('climber') ? 'Climber' : _habit;
       if (english.isNotEmpty) _english.text = english;
-      _speciesSearch.text = scientific;
-      _suggestions = [];
-      _photoSuggestions = [];
+      _speciesSearch.text = scientific; _suggestions = []; _photoSuggestions = []; });
+    // Fill remaining fields from authentic APIs (editable afterwards).
+    final info = await PlantInfoService().fetchInfo(scientificName: scientific, englishName: english, banglaName: '', lang: 0);
+    if (!mounted || _scientific.text != scientific) return;
+    setState(() {
+      if (_family.text.isEmpty && info.gbifFamily.isNotEmpty) _family.text = info.gbifFamily;
+      if (_english.text.isEmpty && info.inatCommonName.isNotEmpty) _english.text = info.inatCommonName;
+      final low = '${_english.text} $scientific'.toLowerCase();
+      _habit = low.contains('grass') || low.contains('herb') ? 'Herb' : low.contains('vine') || low.contains('climber') ? 'Climber' : low.contains('shrub') ? 'Shrub' : 'Tree';
     });
   }
 
   Future<void> _pickOnMap() async {
     final lat = double.tryParse(_lat.text) ?? campusLat;
     final lng = double.tryParse(_lng.text) ?? campusLng;
-    var point = LatLng(lat, lng);
     final picked = await Navigator.of(context).push<LatLng>(
-      MaterialPageRoute(
-        builder: (context) => StatefulBuilder(
-          builder: (context, setLocal) => Scaffold(
-            appBar: AppBar(title: Text(widget.data.l.t('pickOnMap'))),
-            body: Stack(
-              children: [
-                FlutterMap(
-                  options: MapOptions(
-                    initialCenter: point,
-                    initialZoom: 18,
-                    onTap: (_, p) => setLocal(() => point = p),
-                    onPositionChanged: (camera, _) => point = camera.center,
-                  ),
-                  children: [
-                    TileLayer(
-                      urlTemplate:
-                          cartoTile('rastertiles/voyager'),
-                      subdomains: const ['a', 'b', 'c', 'd'],
-                      userAgentPackageName:
-                          'com.tayhidofficial.campus_flora_explorer',
-                    ),
-                    MarkerLayer(markers: [
-                      Marker(
-                        point: point,
-                        width: 48,
-                        height: 48,
-                        alignment: Alignment.bottomCenter,
-                        child: const Icon(Icons.location_on,
-                            color: Colors.red, size: 48),
-                      ),
-                    ]),
-                  ],
-                ),
-                Positioned(
-                  left: 12,
-                  right: 12,
-                  bottom: 18,
-                  child: Column(
-                    children: [
-                      Material(
-                        borderRadius: BorderRadius.circular(12),
-                        color: Colors.white,
-                        child: Padding(
-                          padding: const EdgeInsets.all(10),
-                          child: Text(
-                              '${widget.data.l.t('tapMapPoint')}\n${point.latitude.toStringAsFixed(5)}, ${point.longitude.toStringAsFixed(5)}',
-                              textAlign: TextAlign.center),
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      SizedBox(
-                        width: double.infinity,
-                        child: FilledButton(
-                          style: FilledButton.styleFrom(
-                              backgroundColor: kGreen700,
-                              padding:
-                                  const EdgeInsets.symmetric(vertical: 15)),
-                          onPressed: () => Navigator.of(context).pop(point),
-                          child: Text(widget.data.l.t('useThisPoint')),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
+      MaterialPageRoute(builder: (_) => _PickMapPage(data: widget.data, initial: LatLng(lat, lng))));
     if (picked != null && mounted) {
-      setState(() {
-        _lat.text = picked.latitude.toStringAsFixed(5);
-        _lng.text = picked.longitude.toStringAsFixed(5);
-        _gpsNoteKey = 'existingLocation';
-      });
+      setState(() { _lat.text = picked.latitude.toStringAsFixed(5);
+        _lng.text = picked.longitude.toStringAsFixed(5); _gpsNoteKey = 'existingLocation'; });
     }
   }
 
@@ -6664,14 +6724,14 @@ class _AddPlantPageState extends State<AddPlantPage> {
                     ClipRRect(
                       borderRadius: BorderRadius.circular(14),
                       child: Image.file(File(_photoFiles[i]),
-                          width: 100, height: 100, fit: BoxFit.cover),
+                          width: 100, height: 100 / (i < _photoAspects.length ? _photoAspects[i] : 0.75), fit: BoxFit.cover),
                     ),
                     Positioned(
                       right: 2,
                       top: 2,
                       child: InkWell(
                         onTap: () =>
-                            setState(() => _photoFiles.removeAt(i)),
+                            setState(() { _photoFiles.removeAt(i); if (i < _photoAspects.length) _photoAspects.removeAt(i); }),
                         child: const CircleAvatar(
                           radius: 13,
                           backgroundColor: Colors.black54,
@@ -7828,6 +7888,13 @@ class MorePage extends StatelessWidget {
           _sectionLabel(l.t('appInfo')),
           _group([
             _row(
+              icon: Icons.system_update_alt,
+              title: l.t('updateApp'),
+              subtitle: '${l.t('version').replaceAll('{version}', kAppVersion)}',
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => UpdateAppPage(data: data))),
+            ),
+            _row(
               icon: Icons.info_outline,
               title: l.t('about'),
               subtitle: l
@@ -7902,6 +7969,70 @@ class MorePage extends StatelessWidget {
 /// More Apps / Websites: all tayhidofficial GitHub repos except
 /// tayhidofficial.github.io. Live from GitHub API, hardcoded
 /// fallback when offline.
+class _RepoLogo extends StatelessWidget {
+  final String name; final String url;
+  const _RepoLogo({required this.name, required this.url});
+  @override Widget build(BuildContext context) {
+    if (name.toLowerCase().contains('campus')) {
+      return ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.asset('assets/icon/app_icon_1024.png', width: 44, height: 44, fit: BoxFit.cover));
+    }
+    final repo = url.split('/').last;
+    final candidates = [
+      'https://raw.githubusercontent.com/tayhidofficial/$repo/main/assets/logos/logo.png',
+      'https://raw.githubusercontent.com/tayhidofficial/$repo/main/assets/icon/app_icon_1024.png',
+      'https://raw.githubusercontent.com/tayhidofficial/$repo/main/docs/assets/app-icon.png',
+      'https://raw.githubusercontent.com/tayhidofficial/$repo/main/assets/logos/developer.png',
+      'https://opengraph.githubassets.com/1/tayhidofficial/$repo',
+    ];
+    Widget attempt(int i) => i >= candidates.length
+        ? Container(width: 44, height: 44, color: kGreen100, child: const Icon(Icons.code, color: kGreen800))
+        : Image.network(candidates[i], width: 44, height: 44, fit: BoxFit.cover, errorBuilder: (_, __, ___) => attempt(i + 1));
+    return ClipRRect(borderRadius: BorderRadius.circular(10), child: attempt(0));
+  }
+}
+
+class UpdateAppPage extends StatefulWidget {
+  final AppData data; const UpdateAppPage({super.key, required this.data});
+  @override State<UpdateAppPage> createState() => _UpdateAppPageState();
+}
+class _UpdateAppPageState extends State<UpdateAppPage> {
+  bool _checking = true; _UpdateInfo? _info; bool _unknown = false;
+  @override void initState() { super.initState(); _check(); }
+  Future<void> _check() async {
+    setState(() { _checking = true; _unknown = false; });
+    final r = await checkForAppUpdate();
+    if (!mounted) return;
+    setState(() { _checking = false; _info = r.info; _unknown = r.state == _UpdateState.unknown; });
+  }
+  @override Widget build(BuildContext context) {
+    final l = widget.data.l;
+    const features = ['Flora exploration map with navigation','Photo species suggestion + GBIF/iNaturalist data','Bangla / English','Contributions with admin approval','Statistics, distribution map & taxonomy','Free, source available, no ads'];
+    return Scaffold(appBar: AppBar(title: Text(l.t('updateApp'))), body: ListView(padding: const EdgeInsets.all(18), children: [
+      Center(child: ClipRRect(borderRadius: BorderRadius.circular(20), child: Image.asset('assets/icon/app_icon_1024.png', width: 92, height: 92, fit: BoxFit.cover))),
+      const SizedBox(height: 12),
+      Text('Campus Flora Explorer v$kAppVersion', textAlign: TextAlign.center, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+      const SizedBox(height: 16),
+      Text(l.t('appFeatures'), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+      for (final f in features) ListTile(dense: true, leading: const Icon(Icons.check_circle, color: kGreen700), title: Text(f)),
+      const SizedBox(height: 18),
+      if (_checking) const Center(child: CircularProgressIndicator(color: kGreen700))
+      else if (_info != null) ...[
+        Text(l.t('updateAvailableVersion').replaceAll('{version}', _info!.version), style: const TextStyle(fontWeight: FontWeight.w800, color: kGreen800)),
+        if (_info!.notes.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_info!.notes.length > 600 ? '${_info!.notes.substring(0,600)}…' : _info!.notes)),
+        const SizedBox(height: 14),
+        FilledButton.icon(style: FilledButton.styleFrom(backgroundColor: kGreen700, padding: const EdgeInsets.symmetric(vertical: 15)),
+          onPressed: () => launchUrl(Uri.parse(_info!.downloadUrl), mode: LaunchMode.externalApplication),
+          icon: const Icon(Icons.download), label: Text('${l.t('update')} v${_info!.version}')),
+      ] else ...[
+        Text(_unknown ? l.t('updateCheckUnavailable') : l.t('noUpdateAvailable'), style: const TextStyle(fontWeight: FontWeight.w800, color: kGreen800)),
+        if (!_unknown) Text(l.t('youHaveLatest'), style: const TextStyle(color: Colors.black54)),
+        const SizedBox(height: 14),
+        OutlinedButton.icon(onPressed: _check, icon: const Icon(Icons.refresh), label: Text(l.t('checkAgain'))),
+      ],
+    ]));
+  }
+}
+
 class MoreAppsPage extends StatefulWidget {
   final AppData data;
   const MoreAppsPage({super.key, required this.data});
@@ -7942,7 +8073,6 @@ class _MoreAppsPageState extends State<MoreAppsPage> {
         final m = Map<String, dynamic>.from(e as Map);
         final name = (m['name'] ?? '').toString();
         if (name.isEmpty || name == 'tayhidofficial.github.io') continue;
-        if (m['fork'] == true) continue;
         repos.add((
           name,
           (m['description'] ?? '').toString(),
@@ -7965,11 +8095,7 @@ class _MoreAppsPageState extends State<MoreAppsPage> {
           final (name, desc, url) = _repos[i];
           return Card(
             child: ListTile(
-              leading: ClipRRect(borderRadius: BorderRadius.circular(10),
-                child: name.toLowerCase().contains('campus')
-                    ? Image.asset('assets/icon/app_icon_1024.png', width: 44, height: 44, fit: BoxFit.cover)
-                    : Image.network('https://opengraph.githubassets.com/1/tayhidofficial/${url.split('/').last}', width: 44, height: 44, fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => Container(width: 44, height: 44, color: kGreen100, child: const Icon(Icons.code, color: kGreen800)))),
+              leading: _RepoLogo(name: name, url: url),
               title: Text(name,
                   style: const TextStyle(fontWeight: FontWeight.bold)),
               subtitle: desc.isEmpty ? null : Text(desc),

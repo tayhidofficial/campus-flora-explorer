@@ -117,7 +117,7 @@ class PlantInfoService {
     try {
       final uri = Uri.https('api.gbif.org', '/v1/species/suggest',
           {'q': q, 'rank': 'SPECIES', 'limit': '8'});
-      final res = await http.get(uri).timeout(const Duration(seconds: 8));
+      final res = await http.get(uri).timeout(_timeout);
       if (res.statusCode != 200) return [];
       final list = jsonDecode(res.body) as List;
       final seen = <String>{};
@@ -144,7 +144,7 @@ class PlantInfoService {
     required int lang, // 0 English, 1 Bangla
   }) async {
     final key =
-        'plant_info_v2_${lang}_${scientificName.toLowerCase().replaceAll(' ', '_')}';
+        'plant_info_v3_${lang}_${scientificName.toLowerCase().replaceAll(' ', '_')}';
     final prefs = await SharedPreferences.getInstance();
     final cached = prefs.getString(key);
     if (cached != null) {
@@ -193,7 +193,7 @@ class PlantInfoService {
           'titles': title.trim(),
           'format': 'json',
         });
-        final res = await http.get(uri).timeout(const Duration(seconds: 8));
+        final res = await http.get(uri).timeout(_timeout);
         if (res.statusCode == 200) {
           final m = Map<String, dynamic>.from(jsonDecode(res.body) as Map);
           final pages = ((m['query'] as Map?)?['pages'] as Map?) ?? const {};
@@ -226,7 +226,7 @@ class PlantInfoService {
       try {
         final uri = Uri.https('$code.wikipedia.org',
             '/api/rest_v1/page/summary/${Uri.encodeComponent(title.trim().replaceAll(' ', '_'))}');
-        final res = await http.get(uri).timeout(const Duration(seconds: 8));
+        final res = await http.get(uri).timeout(_timeout);
         if (res.statusCode != 200) continue;
         final m = Map<String, dynamic>.from(jsonDecode(res.body) as Map);
         final extract = (m['extract'] ?? '').toString().trim();
@@ -243,12 +243,17 @@ class PlantInfoService {
       }
     }
 
+    if (lang == 1 && wikiLang == 'en' && wikiExtract.isNotEmpty) {
+      wikiExtract = await _translateBn(wikiExtract);
+      if (wikiUses.isNotEmpty) wikiUses = await _translateBn(wikiUses);
+      if (wikiFeatures.isNotEmpty) wikiFeatures = await _translateBn(wikiFeatures);
+    }
     // iNaturalist taxa: photo + common name, with attribution.
     if (sci.isNotEmpty) {
       try {
         final uri = Uri.https('api.inaturalist.org', '/v1/taxa/autocomplete',
             {'q': sci, 'per_page': '5'});
-        final res = await http.get(uri).timeout(const Duration(seconds: 8));
+        final res = await http.get(uri).timeout(_timeout);
         if (res.statusCode == 200) {
           final m = Map<String, dynamic>.from(jsonDecode(res.body) as Map);
           final results = (m['results'] as List?) ?? const [];
@@ -288,7 +293,7 @@ class PlantInfoService {
       try {
         final uri = Uri.https(
             'api.gbif.org', '/v1/species/match', {'name': sci});
-        final res = await http.get(uri).timeout(const Duration(seconds: 8));
+        final res = await http.get(uri).timeout(_timeout);
         if (res.statusCode == 200) {
           final m = Map<String, dynamic>.from(jsonDecode(res.body) as Map);
           gbifKingdom = (m['kingdom'] ?? '').toString();
@@ -334,6 +339,24 @@ class PlantInfoService {
     return info;
   }
 
+  /// Free MyMemory translation EN->BN, chunked + caller caches result.
+  Future<String> _translateBn(String text) async {
+    final input = text.length > 2400 ? text.substring(0, 2400) : text;
+    final chunks = <String>[]; var rest = input;
+    while (rest.length > 450) { var cut = rest.lastIndexOf('. ', 450); if (cut < 200) cut = 450; chunks.add(rest.substring(0, cut + 1)); rest = rest.substring(cut + 1).trim(); }
+    if (rest.isNotEmpty) chunks.add(rest);
+    final out = <String>[];
+    for (final c in chunks) {
+      try {
+        final uri = Uri.https('api.mymemory.translated.net', '/get', {'q': c, 'langpair': 'en|bn'});
+        final r = await http.get(uri).timeout(_timeout);
+        final t = r.statusCode == 200 ? (jsonDecode(r.body)['responseData']?['translatedText'] ?? '').toString() : '';
+        out.add(t.isEmpty ? c : t);
+      } catch (_) { out.add(c); }
+    }
+    return out.join(' ');
+  }
+
   /// Plain-text Wikipedia section whose heading matches one of
   /// [names] (case-insensitive), capped so the on-device cache and
   /// the details page stay light. '' when absent.
@@ -370,10 +393,11 @@ class StatChart {
 /// seasonality histogram + annotation breakdowns. Free, key-less.
 /// Only charts with data are returned. Cached on-device 7 days.
 class SpeciesStats {
-  final List<int> seasonality; // 12 months
+  final List<int> seasonality; // 12 months, verifiable
+  final List<int> researchGrade;
   final List<StatChart> charts;
   final int taxonId;
-  const SpeciesStats(this.seasonality, this.charts, this.taxonId);
+  const SpeciesStats(this.seasonality, this.charts, this.taxonId, [this.researchGrade = const []]);
 }
 
 extension SpeciesStatsService on PlantInfoService {
@@ -381,7 +405,7 @@ extension SpeciesStatsService on PlantInfoService {
     final sci = scientificName.trim();
     if (sci.isEmpty) return null;
     final prefs = await SharedPreferences.getInstance();
-    final key = 'inat_stats_${sci.toLowerCase().replaceAll(' ', '_')}';
+    final key = 'inat_stats_v2_${sci.toLowerCase().replaceAll(' ', '_')}';
     final cachedAt = prefs.getInt('${key}_at') ?? 0;
     final cached = prefs.getString(key);
     if (cached != null &&
@@ -394,7 +418,7 @@ extension SpeciesStatsService on PlantInfoService {
     try {
       final taxaUri = Uri.https('api.inaturalist.org',
           '/v1/taxa/autocomplete', {'q': sci, 'per_page': '5'});
-      final taxaRes = await http.get(taxaUri).timeout(const Duration(seconds: 8));
+      final taxaRes = await http.get(taxaUri).timeout(_timeout);
       if (taxaRes.statusCode != 200) return null;
       final taxa =
           (jsonDecode(taxaRes.body)['results'] as List?) ?? const [];
@@ -413,24 +437,21 @@ extension SpeciesStatsService on PlantInfoService {
               .toInt();
       if (taxonId == null) return null;
 
-      final histUri = Uri.https('api.inaturalist.org',
-          '/v1/observations/histogram', {
-        'taxon_id': '$taxonId',
-        'interval': 'month_of_year'
-      });
-      final histRes = await http.get(histUri).timeout(const Duration(seconds: 8));
-      final months = List<int>.filled(12, 0);
-      if (histRes.statusCode == 200) {
-        final m = (jsonDecode(histRes.body)['results']
-                ?['month_of_year'] as Map?) ??
-            const {};
-        m.forEach((k, v) {
-          final i = int.tryParse(k.toString());
-          if (i != null && i >= 1 && i <= 12) {
-            months[i - 1] = (v as num).toInt();
+      Future<List<int>> histogram(Map<String, String> extra) async {
+        final months = List<int>.filled(12, 0);
+        try {
+          final uri = Uri.https('api.inaturalist.org', '/v1/observations/histogram',
+              {'taxon_id': '$taxonId', 'interval': 'month_of_year', ...extra});
+          final r = await http.get(uri).timeout(_timeout);
+          if (r.statusCode == 200) {
+            final m = (jsonDecode(r.body)['results']?['month_of_year'] as Map?) ?? const {};
+            m.forEach((k, v) { final i = int.tryParse(k.toString()); if (i != null && i >= 1 && i <= 12) months[i - 1] = (v as num).toInt(); });
           }
-        });
+        } catch (_) {}
+        return months;
       }
+      final both = await Future.wait([histogram({'verifiable': 'true'}), histogram({'quality_grade': 'research'})]);
+      final months = both[0]; final research = both[1];
 
       // Annotation breakdowns: (term, value, labelEn, labelBn grouped)
       const groups = <(String, String, int, List<(int, String)>)>[
@@ -465,7 +486,7 @@ extension SpeciesStatsService on PlantInfoService {
               'term_value_id': '${v.$1}',
               'per_page': '0'
             });
-            final r = await http.get(uri).timeout(const Duration(seconds: 8));
+            final r = await http.get(uri).timeout(_timeout);
             if (r.statusCode != 200) return 0;
             return (jsonDecode(r.body)['total_results'] as num?)?.toInt() ??
                 0;
@@ -479,7 +500,7 @@ extension SpeciesStatsService on PlantInfoService {
         ];
         if (bars.isNotEmpty) charts.add(StatChart(titleEn, titleBn, bars));
       }
-      final stats = SpeciesStats(months, charts, taxonId);
+      final stats = SpeciesStats(months, charts, taxonId, research);
       await prefs.setString(key, _encodeStats(stats));
       await prefs.setInt(
           '${key}_at', DateTime.now().millisecondsSinceEpoch);
@@ -490,7 +511,7 @@ extension SpeciesStatsService on PlantInfoService {
   }
 
   String _encodeStats(SpeciesStats s) => jsonEncode({
-        'months': s.seasonality,
+        'months': s.seasonality, 'research': s.researchGrade,
         'taxonId': s.taxonId,
         'charts': [
           for (final c in s.charts)
@@ -520,6 +541,7 @@ extension SpeciesStatsService on PlantInfoService {
           )
       ],
       (m['taxonId'] as num?)?.toInt() ?? 0,
+      ((m['research'] as List?) ?? const []).map((e) => (e as num).toInt()).toList(),
     );
   }
 }
