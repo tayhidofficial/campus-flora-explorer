@@ -6546,7 +6546,7 @@ class _AddPlantPageState extends State<AddPlantPage> {
       snack(context, data.l.t('newSpeciesNeedsNames'));
       return;
     }
-    if (!data.isAdmin && _photoFiles.isEmpty && (editing == null || editing.allPhotoPaths.isEmpty)) {
+    if (!data.isAdmin && _photoFiles.isEmpty && (widget.editing == null || widget.editing!.allPhotoPaths.isEmpty)) {
       snack(context, data.l.t('photoRequired'));
       return;
     }
@@ -6853,13 +6853,13 @@ class _AddPlantPageState extends State<AddPlantPage> {
                   child: TextField(
                       controller: _lat,
                       keyboardType: TextInputType.number,
-                      decoration: _dec('${data.l.t('latitude')} *')))),
+                      decoration: _dec('${data.l.t('latitude')} *'))),
               const SizedBox(width: 10),
               Expanded(
                   child: TextField(
                       controller: _lng,
                       keyboardType: TextInputType.number,
-                      decoration: _dec('${data.l.t('longitude')} *')))),
+                      decoration: _dec('${data.l.t('longitude')} *'))),
               const SizedBox(width: 10),
               FilledButton.icon(
                 style: FilledButton.styleFrom(backgroundColor: kGreen700),
