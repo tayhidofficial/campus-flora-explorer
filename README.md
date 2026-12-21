@@ -21,15 +21,15 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/tayhidofficial/campus-flora-explorer/releases/tag/v1.1.0"><img src="https://img.shields.io/badge/release-v1.1.0-blue" alt="Latest release"></a>
-  <a href="https://github.com/tayhidofficial/campus-flora-explorer/releases/download/v1.1.0/CampusFloraExplorer.apk"><img src="https://img.shields.io/badge/Download-APK-green" alt="Download APK"></a>
+  <a href="https://github.com/tayhidofficial/campus-flora-explorer/releases/tag/v1.2.0"><img src="https://img.shields.io/badge/release-v1.2.0-blue" alt="Latest release"></a>
+  <a href="https://github.com/tayhidofficial/campus-flora-explorer/releases/download/v1.2.0/CampusFloraExplorer.apk"><img src="https://img.shields.io/badge/Download-APK-green" alt="Download APK"></a>
   <a href="https://tayhidofficial.github.io/campus-flora-explorer/"><img src="https://img.shields.io/badge/Website-Landing%20page-orange" alt="Landing page"></a>
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/license-PolyForm%20Noncommercial-lightgrey" alt="License"></a>
   <a href="#privacy"><img src="https://img.shields.io/badge/No%20Ads-No%20tracking-brightgreen" alt="No Ads"></a>
 </p>
 
 <p align="center">
-  <b><a href="https://github.com/tayhidofficial/campus-flora-explorer/releases/download/v1.1.0/CampusFloraExplorer.apk">⬇️ Download CampusFloraExplorer.apk (v1.1.0)</a></b>
+  <b><a href="https://github.com/tayhidofficial/campus-flora-explorer/releases/download/v1.2.0/CampusFloraExplorer.apk">⬇️ Download CampusFloraExplorer.apk (v1.2.0)</a></b>
   · <a href="https://github.com/tayhidofficial/campus-flora-explorer/releases">All releases</a>
   · <a href="https://tayhidofficial.github.io/campus-flora-explorer/">Landing page</a>
 </p>
@@ -62,7 +62,7 @@
 ## 📸 Screenshots
 
 <p align="center">
-  <img src="docs/assets/main-interface.png" alt="Campus Flora Explorer main interface" width="320">
+  <img src="docs/assets/main-interface.jpg" alt="Campus Flora Explorer main interface" width="320">
 </p>
 
 <p align="center"><i>Main interface — home statistics, flowering now, near you, bottom navigation</i></p>
@@ -84,7 +84,7 @@
 
 ## 📥 Install
 
-1. Download **[CampusFloraExplorer.apk](https://github.com/tayhidofficial/campus-flora-explorer/releases/download/v1.1.0/CampusFloraExplorer.apk)** from the [v1.1.0 release](https://github.com/tayhidofficial/campus-flora-explorer/releases/tag/v1.1.0).
+1. Download **[CampusFloraExplorer.apk](https://github.com/tayhidofficial/campus-flora-explorer/releases/download/v1.2.0/CampusFloraExplorer.apk)** from the [v1.2.0 release](https://github.com/tayhidofficial/campus-flora-explorer/releases/tag/v1.2.0).
 2. Open the APK on your Android phone and allow install from your browser/files app if asked.
 3. Open **Flora Explorer**, select **Government Edward College** (first launch only), and start exploring.
 4. Allow location permission for navigation and GPS field collection — the app still works with the campus-centre fallback if you decline.
@@ -160,7 +160,7 @@ use (personal, research, educational) keeping the Required Notice crediting
 
 **Md Tayhid Hasan** · @tayhidofficial
 
-Student developer from Bangladesh, combining Botany and Computer Science & Technology
+Developer from Bangladesh, combining Botany and Computer Science & Technology
 to document campus plant diversity and turn the campus into a living botanical
 classroom — free tools for field documentation, research, and learning.
 
