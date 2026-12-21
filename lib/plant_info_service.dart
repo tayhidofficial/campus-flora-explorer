@@ -117,7 +117,7 @@ class PlantInfoService {
     try {
       final uri = Uri.https('api.gbif.org', '/v1/species/suggest',
           {'q': q, 'rank': 'SPECIES', 'limit': '8'});
-      final res = await http.get(uri).timeout(_timeout);
+      final res = await http.get(uri).timeout(PlantInfoService._timeout);
       if (res.statusCode != 200) return [];
       final list = jsonDecode(res.body) as List;
       final seen = <String>{};
@@ -193,7 +193,7 @@ class PlantInfoService {
           'titles': title.trim(),
           'format': 'json',
         });
-        final res = await http.get(uri).timeout(_timeout);
+        final res = await http.get(uri).timeout(PlantInfoService._timeout);
         if (res.statusCode == 200) {
           final m = Map<String, dynamic>.from(jsonDecode(res.body) as Map);
           final pages = ((m['query'] as Map?)?['pages'] as Map?) ?? const {};
@@ -226,7 +226,7 @@ class PlantInfoService {
       try {
         final uri = Uri.https('$code.wikipedia.org',
             '/api/rest_v1/page/summary/${Uri.encodeComponent(title.trim().replaceAll(' ', '_'))}');
-        final res = await http.get(uri).timeout(_timeout);
+        final res = await http.get(uri).timeout(PlantInfoService._timeout);
         if (res.statusCode != 200) continue;
         final m = Map<String, dynamic>.from(jsonDecode(res.body) as Map);
         final extract = (m['extract'] ?? '').toString().trim();
@@ -253,7 +253,7 @@ class PlantInfoService {
       try {
         final uri = Uri.https('api.inaturalist.org', '/v1/taxa/autocomplete',
             {'q': sci, 'per_page': '5'});
-        final res = await http.get(uri).timeout(_timeout);
+        final res = await http.get(uri).timeout(PlantInfoService._timeout);
         if (res.statusCode == 200) {
           final m = Map<String, dynamic>.from(jsonDecode(res.body) as Map);
           final results = (m['results'] as List?) ?? const [];
@@ -293,7 +293,7 @@ class PlantInfoService {
       try {
         final uri = Uri.https(
             'api.gbif.org', '/v1/species/match', {'name': sci});
-        final res = await http.get(uri).timeout(_timeout);
+        final res = await http.get(uri).timeout(PlantInfoService._timeout);
         if (res.statusCode == 200) {
           final m = Map<String, dynamic>.from(jsonDecode(res.body) as Map);
           gbifKingdom = (m['kingdom'] ?? '').toString();
@@ -349,7 +349,7 @@ class PlantInfoService {
     for (final c in chunks) {
       try {
         final uri = Uri.https('api.mymemory.translated.net', '/get', {'q': c, 'langpair': 'en|bn'});
-        final r = await http.get(uri).timeout(_timeout);
+        final r = await http.get(uri).timeout(PlantInfoService._timeout);
         final t = r.statusCode == 200 ? (jsonDecode(r.body)['responseData']?['translatedText'] ?? '').toString() : '';
         out.add(t.isEmpty ? c : t);
       } catch (_) { out.add(c); }
@@ -418,7 +418,7 @@ extension SpeciesStatsService on PlantInfoService {
     try {
       final taxaUri = Uri.https('api.inaturalist.org',
           '/v1/taxa/autocomplete', {'q': sci, 'per_page': '5'});
-      final taxaRes = await http.get(taxaUri).timeout(_timeout);
+      final taxaRes = await http.get(taxaUri).timeout(PlantInfoService._timeout);
       if (taxaRes.statusCode != 200) return null;
       final taxa =
           (jsonDecode(taxaRes.body)['results'] as List?) ?? const [];
@@ -442,7 +442,7 @@ extension SpeciesStatsService on PlantInfoService {
         try {
           final uri = Uri.https('api.inaturalist.org', '/v1/observations/histogram',
               {'taxon_id': '$taxonId', 'interval': 'month_of_year', ...extra});
-          final r = await http.get(uri).timeout(_timeout);
+          final r = await http.get(uri).timeout(PlantInfoService._timeout);
           if (r.statusCode == 200) {
             final m = (jsonDecode(r.body)['results']?['month_of_year'] as Map?) ?? const {};
             m.forEach((k, v) { final i = int.tryParse(k.toString()); if (i != null && i >= 1 && i <= 12) months[i - 1] = (v as num).toInt(); });
@@ -486,7 +486,7 @@ extension SpeciesStatsService on PlantInfoService {
               'term_value_id': '${v.$1}',
               'per_page': '0'
             });
-            final r = await http.get(uri).timeout(_timeout);
+            final r = await http.get(uri).timeout(PlantInfoService._timeout);
             if (r.statusCode != 200) return 0;
             return (jsonDecode(r.body)['total_results'] as num?)?.toInt() ??
                 0;
