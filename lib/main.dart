@@ -565,7 +565,7 @@ class L {
     'Organism': ['Organism', 'জীব'], 'Track': ['Track', 'পায়ের ছাপ'],
     'Bone': ['Bone', 'হাড়'], 'Scat': ['Scat', 'মল'],
     'Adult': ['Adult', 'প্রাপ্তবয়স্ক'], 'Juvenile': ['Juvenile', 'কিশোর'],
-    'Female': ['Female', 'স্ত্রী'], 'Male2': ['Male', 'পুরুষ'],
+     'Male2': ['Male', 'পুরুষ'],
     'Flowers': ['Flowers', 'ফুল'], 'Fruits or Seeds': ['Fruits or Seeds', 'ফল বা বীজ'],
     'Flower Buds': ['Flower Buds', 'ফুলের কুঁড়ি'],
     'No Flowers or Fruits': ['No Flowers or Fruits', 'ফুল বা ফল নেই'],
