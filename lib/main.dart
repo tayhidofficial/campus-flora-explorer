@@ -6904,7 +6904,7 @@ class _AddPlantPageState extends State<AddPlantPage> {
           const SizedBox(height: 14),
           DropdownButtonFormField<String>(
             value: _landmark,
-            decoration: _dec('${data.l.t('landmark')} *')),
+            decoration: _dec('${data.l.t('landmark')} *'),
             items: kLandmarks
                 .map((h) => DropdownMenuItem(
                     value: h, child: Text(data.l.t(h))))
