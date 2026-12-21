@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
+import 'package:flutter/services.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
@@ -35,7 +36,31 @@ Future<void> main() async {
   runApp(const FloraApp());
 }
 
-const String kAppVersion = '1.1.0';
+const String kAppVersion = '1.2.0';
+
+/// CARTO basemap key placeholder. Empty = keyless fallback tiles
+/// (OpenStreetMap / Esri reference labels) so no "API KEY REQUIRED"
+/// watermark ever shows. Paste a free CARTO basemap key here to use
+/// CARTO Voyager + labels; the key is a public tile key, quota only.
+const String kCartoApiKey = '';
+String cartoTile(String style) => kCartoApiKey.isEmpty
+    ? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+    : 'https://{s}.basemaps.cartocdn.com/$style/{z}/{x}/{y}.png?api_key=$kCartoApiKey';
+const String kLabelsTile =
+    'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Reference_Overlay/MapServer/tile/{z}/{y}/{x}';
+String get labelsTile => kCartoApiKey.isEmpty
+    ? kLabelsTile
+    : 'https://{s}.basemaps.cartocdn.com/light_only_labels/{z}/{x}/{y}.png?api_key=$kCartoApiKey';
+String get mapAttribution => kCartoApiKey.isEmpty
+    ? '© OpenStreetMap contributors · Esri'
+    : '© OpenStreetMap contributors © CARTO';
+Widget requiredLabel(String label) {
+  if (!label.endsWith(' *')) return Text(label);
+  return Text.rich(TextSpan(children: [
+    TextSpan(text: label.substring(0, label.length - 2)),
+    const TextSpan(text: ' *', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
+  ]));
+}
 const Color kGreen900 = Color(0xFF0B3D20);
 const Color kGreen800 = Color(0xFF0D5C2E);
 const Color kGreen700 = Color(0xFF0D7A38);
@@ -279,7 +304,7 @@ class L {
     'enterDepartment': ['Enter your department', 'আপনার বিভাগের নাম দিন'],
     'collegeName': ['College name', 'কলেজের নাম'],
     'fullName': ['Full Name', 'পুরো নাম'],
-    'fullNameHint': ['e.g. Md Tayhid Hasan', 'যেমন Md Tayhid Hasan'],
+    'fullNameHint': ['e.g. Md Karim Rahman', 'যেমন Md Karim Rahman'],
     'department': ['Department', 'বিভাগ'],
     'departmentOptional': ['Department (optional)', 'বিভাগ (ঐচ্ছিক)'],
     'departmentHint': ['e.g. Botany', 'যেমন উদ্ভিদবিজ্ঞান'],
@@ -442,7 +467,7 @@ class L {
     'privacyLimits': ['Privacy & limits', 'গোপনীয়তা ও সীমা'],
     'privacyBody': ['No ads, no analytics. Your profile is visible only to you (and the admin for review). Submitted plants, photos and contributor credit become public after admin approval. Limits: max 3 photos per observation (1 MB each after compression), submission rate limits to stop spam. Sample seed plants are labelled until replaced by field collection.', 'বিজ্ঞাপন নেই, অ্যানালিটিক্স নেই। আপনার প্রোফাইল শুধু আপনি (ও পর্যালোচনার জন্য অ্যাডমিন) দেখতে পান। জমা দেওয়া গাছ, ছবি ও অবদানকারীর কৃতিত্ব অ্যাডমিনের অনুমোদনের পর প্রকাশ্য হয়। সীমা: প্রতি পর্যবেক্ষণে সর্বোচ্চ ৩টি ছবি (কমপ্রেশনের পর প্রতিটি ১ MB), স্প্যাম ঠেকাতে জমার হার সীমিত। মাঠ থেকে সংগ্রহের মাধ্যমে বদলানো না হওয়া পর্যন্ত নমুনা গাছগুলো চিহ্নিত থাকবে।'],
     'licenseBody': ['PolyForm Noncommercial License 1.0.0. Required Notice: Copyright 2026 Md Tayhid Hasan. Commercial use requires prior written permission.', 'PolyForm Noncommercial License 1.0.0। Required Notice: Copyright 2026 Md Tayhid Hasan। বাণিজ্যিক ব্যবহারে আগে লিখিত অনুমতি লাগবে।'],
-    'developerBio': ['Student developer from Bangladesh, combining Botany and Computer Science & Technology. Creator of GPS Camera Pro. Building Campus Flora Explorer to document the plant diversity of Government Edward College, Pabna — and to turn the campus into a living botanical classroom.', 'বাংলাদেশের শিক্ষার্থী ডেভেলপার, উদ্ভিদবিজ্ঞান ও কম্পিউটার সায়েন্স অ্যান্ড টেকনোলজির সমন্বয়ে কাজ করেন। GPS Camera Pro-এর নির্মাতা। সরকারি এডওয়ার্ড কলেজ, পাবনার উদ্ভিদ বৈচিত্র্য নথিভুক্ত করতে এবং ক্যাম্পাসকে জীবন্ত উদ্ভিদবিজ্ঞানের শ্রেণিকক্ষে পরিণত করতে Campus Flora Explorer তৈরি করছেন।'],
+    'developerBio': ['Developer from Bangladesh, combining Botany and Computer Science & Technology. Creator of GPS Camera Pro. Building Campus Flora Explorer to document the plant diversity of Government Edward College, Pabna — and to turn the campus into a living botanical classroom.', 'বাংলাদেশের ডেভেলপার, উদ্ভিদবিজ্ঞান ও কম্পিউটার সায়েন্স অ্যান্ড টেকনোলজির সমন্বয়ে কাজ করেন। GPS Camera Pro-এর নির্মাতা। সরকারি এডওয়ার্ড কলেজ, পাবনার উদ্ভিদ বৈচিত্র্য নথিভুক্ত করতে এবং ক্যাম্পাসকে জীবন্ত উদ্ভিদবিজ্ঞানের শ্রেণিকক্ষে পরিণত করতে Campus Flora Explorer তৈরি করছেন।'],
     'Student': ['Student', 'শিক্ষার্থী'],
     'Faculty Member': ['Faculty Member', 'শিক্ষক'],
     'Administrative Officer': ['Administrative Officer', 'প্রশাসনিক কর্মকর্তা'],
@@ -501,8 +526,8 @@ class L {
     'contributionsShort': ['Contributions', 'অবদান'],
     'memberSince': ['Member since {date}', '{date} থেকে সদস্য'],
     'departmentOf': ['Department of {dept}', '{dept} বিভাগ'],
-    'studentDeveloperBangladesh': ['Student Developer • Bangladesh', 'শিক্ষার্থী ডেভেলপার • বাংলাদেশ'],
-    'developerBioShort': ['Student developer from Bangladesh, combining Botany and Computer Science & Technology to document campus plant diversity and turn the campus into a living botanical classroom.', 'বাংলাদেশের শিক্ষার্থী ডেভেলপার — উদ্ভিদবিজ্ঞান ও কম্পিউটার সায়েন্স অ্যান্ড টেকনোলজির সমন্বয়ে ক্যাম্পাসের উদ্ভিদ বৈচিত্র্য নথিভুক্ত করে ক্যাম্পাসকে জীবন্ত উদ্ভিদবিজ্ঞানের শ্রেণিকক্ষে পরিণত করছেন।'],
+    'studentDeveloperBangladesh': ['Developer • Bangladesh', 'ডেভেলপার • বাংলাদেশ'],
+    'developerBioShort': ['Developer from Bangladesh, combining Botany and Computer Science & Technology to document campus plant diversity and turn the campus into a living botanical classroom.', 'বাংলাদেশের ডেভেলপার — উদ্ভিদবিজ্ঞান ও কম্পিউটার সায়েন্স অ্যান্ড টেকনোলজির সমন্বয়ে ক্যাম্পাসের উদ্ভিদ বৈচিত্র্য নথিভুক্ত করে ক্যাম্পাসকে জীবন্ত উদ্ভিদবিজ্ঞানের শ্রেণিকক্ষে পরিণত করছেন।'],
     'explore': ['Explore', 'অন্বেষণ'],
     'preferences': ['Preferences', 'পছন্দসমূহ'],
     'appInfo': ['App', 'অ্যাপ'],
@@ -560,12 +585,12 @@ class L {
     'statistics': ['Statistics', 'পরিসংখ্যান'],
     'seasonality': ['Seasonality', 'ঋতুভিত্তিক'],
     'statsSource': ['Source: iNaturalist observations', 'সূত্র: iNaturalist পর্যবেক্ষণ'],
-    'Alive': ['Alive', 'জীবিত'],
+    'Alive': ['Alive', 'জীবিত'], 'Dead': ['Dead', 'মৃত'],
     'Cannot Be Determined': ['Cannot Be Determined', 'নির্ধারণ করা যায়নি'],
     'Organism': ['Organism', 'জীব'], 'Track': ['Track', 'পায়ের ছাপ'],
     'Bone': ['Bone', 'হাড়'], 'Scat': ['Scat', 'মল'],
     'Adult': ['Adult', 'প্রাপ্তবয়স্ক'], 'Juvenile': ['Juvenile', 'কিশোর'],
-     'Male2': ['Male', 'পুরুষ'],
+    'Female': ['Female', 'স্ত্রী'], 'Male2': ['Male', 'পুরুষ'],
     'Flowers': ['Flowers', 'ফুল'], 'Fruits or Seeds': ['Fruits or Seeds', 'ফল বা বীজ'],
     'Flower Buds': ['Flower Buds', 'ফুলের কুঁড়ি'],
     'No Flowers or Fruits': ['No Flowers or Fruits', 'ফুল বা ফল নেই'],
@@ -575,7 +600,14 @@ class L {
     'No Live Leaves': ['No Live Leaves', 'জীবিত পাতা নেই'],
     'username': ['Username', 'ব্যবহারকারীর নাম'],
     'usernameHint': ['Auto from your name — you can edit', 'নাম থেকে স্বয়ংক্রিয় — বদলাতে পারবেন'],
-    'usernameMatch': ['Username must match your full name', 'ব্যবহারকারীর নাম পুরো নামের সঙ্গে মিলতে হবে'],
+    'usernameMatch': ['Username: 3-30 letters, numbers, dot or underscore', 'ব্যবহারকারীর নাম: ৩-৩০ অক্ষর, সংখ্যা, ডট বা আন্ডারস্কোর'],
+    'usernameAvailable': ['Username available', 'ব্যবহারকারীর নাম পাওয়া যাচ্ছে'],
+    'usernameTaken': ['Username unavailable', 'ব্যবহারকারীর নাম পাওয়া যাচ্ছে না'],
+    'photoRequired': ['Add at least one photo to submit', 'জমা দিতে অন্তত একটি ছবি যোগ করুন'],
+    'privacyPolicy': ['Privacy Policy', 'গোপনীয়তা নীতি'],
+    'copyCredit': ['Copy credit text', 'কৃতিত্বের লেখা কপি করুন'],
+    'creditCopied': ['Credit text copied', 'কৃতিত্বের লেখা কপি হয়েছে'],
+    'updateCheckUnavailable': ['Update check unavailable', 'আপডেট চেক করা যায়নি'],
     'registrationNo': ['Registration number (optional)', 'রেজিস্ট্রেশন নম্বর (ঐচ্ছিক)'],
     'session': ['Session (optional)', 'সেশন (ঐচ্ছিক)'],
     'sessionHint': ['e.g. 2022-23', 'যেমন ২০২২-২৩'],
@@ -870,7 +902,7 @@ class _FloraAppState extends State<FloraApp> {
     }
     stage('almostReady');
     final elapsed = DateTime.now().difference(started);
-    const minimum = Duration(milliseconds: 1200);
+    const minimum = Duration(milliseconds: 2200);
     if (elapsed < minimum) {
       await Future<void>.delayed(minimum - elapsed);
     }
@@ -969,7 +1001,7 @@ class _FloraAppState extends State<FloraApp> {
       final response = await http.get(
         Uri.parse(
             'https://api.github.com/repos/tayhidofficial/campus-flora-explorer/releases/latest'),
-        headers: const {'Accept': 'application/vnd.github+json'},
+        headers: const {'Accept': 'application/vnd.github+json', 'User-Agent': 'CampusFloraExplorer'},
       ).timeout(const Duration(seconds: 6));
       if (response.statusCode != 200) return unknown;
       final json = jsonDecode(response.body);
@@ -1473,10 +1505,12 @@ class WelcomePage extends StatelessWidget {
                                     icon: Icons.system_update,
                                   ),
                                 ),
-                              // Unknown (offline/failed): hide chip.
-                              _UpdateState.unknown => const SizedBox
-                                  .shrink(
-                                  key: ValueKey('unknown')),
+                              _UpdateState.unknown => KeyedSubtree(
+                                  key: const ValueKey('unknown'),
+                                  child: _chip(l.t('updateCheckUnavailable'),
+                                      spinning: false,
+                                      icon: Icons.cloud_off_outlined),
+                                ),
                             },
                           ),
                           const SizedBox(height: 10),
@@ -1762,6 +1796,9 @@ class ProfileFormState extends State<ProfileForm> {
   String bloodGroup = '';
   String favouritePlant = '';
   bool _usernameEdited = false;
+  bool? _usernameAvailable;
+  Timer? _usernameTimer;
+  final _favSearch = TextEditingController();
   String role = 'Student';
   String studentLevel = 'Honours';
   String gender = 'Male';
@@ -1788,6 +1825,7 @@ class ProfileFormState extends State<ProfileForm> {
     favouritePlant = i?.favouritePlant ?? '';
     _usernameEdited = (i?.username ?? '').isNotEmpty;
     fullName.addListener(_autoUsername);
+    _favSearch.text = favouritePlant;
     if (i != null) {
       role = i.role;
       studentLevel =
@@ -1803,6 +1841,8 @@ class ProfileFormState extends State<ProfileForm> {
     fullName.dispose();
     department.dispose();
     email.dispose();
+    _usernameTimer?.cancel();
+    _favSearch.dispose();
     for (final c in [username, registrationNo, session, phone, address, dateOfBirth, bio]) {
       c.dispose();
     }
@@ -1811,12 +1851,23 @@ class ProfileFormState extends State<ProfileForm> {
 
   void _autoUsername() {
     if (_usernameEdited) return;
-    final slug = fullName.text
-        .trim()
-        .toLowerCase()
-        .replaceAll(RegExp(r'[^a-z0-9]+'), '.')
-        .replaceAll(RegExp(r'^\.|\.$'), '');
-    if (username.text != slug) username.text = slug;
+    final first = fullName.text.trim().toLowerCase().split(RegExp(r'[^a-z]+')).firstWhere((e) => e.isNotEmpty, orElse: () => '');
+    if (first.isEmpty) return;
+    final current = username.text;
+    if (current.startsWith(first) && RegExp(r'^[a-z]+[0-9]{3,6}$').hasMatch(current)) return;
+    final digits = 3 + math.Random().nextInt(4);
+    final num = math.Random().nextInt(math.pow(10, digits).toInt()).toString().padLeft(digits, '0');
+    username.text = '$first$num';
+    _checkUsername();
+  }
+  void _checkUsername() {
+    _usernameTimer?.cancel();
+    final name = username.text.trim().toLowerCase();
+    if (name.length < 3) { if (mounted) setState(() => _usernameAvailable = null); return; }
+    _usernameTimer = Timer(const Duration(milliseconds: 500), () async {
+      final ok = await PlantRepository().usernameAvailable(name);
+      if (mounted && username.text.trim().toLowerCase() == name) setState(() => _usernameAvailable = ok);
+    });
   }
 
   String? validate({required bool checkEmail}) {
@@ -1828,13 +1879,8 @@ class ProfileFormState extends State<ProfileForm> {
     }
     _autoUsername();
     final uname = username.text.trim().toLowerCase();
-    final nameParts = fullName.text
-        .toLowerCase()
-        .split(RegExp(r'[^a-z]+'))
-        .where((p) => p.length >= 3);
-    if (uname.length < 3 || !nameParts.any((p) => uname.contains(p))) {
-      return l.t('usernameMatch');
-    }
+    if (!RegExp(r'^[a-z0-9._]{3,30}$').hasMatch(uname)) return l.t('usernameMatch');
+    if (_usernameAvailable == false) return l.t('usernameTaken');
     if (checkEmail) {
       return validateSignupEmail(email.text, fullName.text,
           lang: widget.lang);
@@ -1864,9 +1910,10 @@ class ProfileFormState extends State<ProfileForm> {
         favouritePlant: favouritePlant,
       );
 
-  InputDecoration _dec(String label, {String? hint}) => InputDecoration(
-        labelText: label,
+  InputDecoration _dec(String label, {String? hint, Widget? suffix}) => InputDecoration(
+        label: requiredLabel(label),
         hintText: hint,
+        suffixIcon: suffix,
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
       );
 
@@ -1889,8 +1936,9 @@ class ProfileFormState extends State<ProfileForm> {
         const SizedBox(height: 12),
         TextField(
           controller: username,
-          onChanged: (_) => _usernameEdited = true,
-          decoration: _dec('${l.t('username')} *', hint: l.t('usernameHint')),
+          onChanged: (_) { _usernameEdited = true; _checkUsername(); },
+          decoration: _dec('${l.t('username')} *', hint: l.t('usernameHint'),
+              suffix: _usernameAvailable == null ? null : Icon(_usernameAvailable! ? Icons.check_circle : Icons.cancel, color: _usernameAvailable! ? Colors.green : Colors.red)),
         ),
         const SizedBox(height: 12),
         TextField(
@@ -2017,15 +2065,15 @@ class ProfileFormState extends State<ProfileForm> {
         TextField(
             controller: bio, maxLines: 2, decoration: _dec(l.t('bio'))),
         const SizedBox(height: 12),
-        DropdownButtonFormField<String>(
-          value: favouritePlant.isEmpty ? null : favouritePlant,
-          decoration: _dec(l.t('favouritePlant')),
-          items: widget.species
-              .map((sp) => DropdownMenuItem(
-                  value: sp.scientificName,
-                  child: Text('${sp.englishName} · ${sp.banglaName}')))
-              .toList(),
-          onChanged: (v) => setState(() => favouritePlant = v ?? ''),
+        Autocomplete<String>(
+          initialValue: TextEditingValue(text: favouritePlant),
+          optionsBuilder: (v) {
+            final q = v.text.trim().toLowerCase();
+            if (q.isEmpty) return const Iterable<String>.empty();
+            return widget.species.where((sp) => sp.englishName.toLowerCase().contains(q) || sp.banglaName.contains(q) || sp.scientificName.toLowerCase().contains(q)).map((sp) => sp.scientificName).take(8);
+          },
+          onSelected: (v) => setState(() => favouritePlant = v),
+          fieldViewBuilder: (context, controller, focus, _) => TextField(controller: controller, focusNode: focus, decoration: _dec(l.t('favouritePlant'), hint: l.t('searchHint')), onChanged: (v) => favouritePlant = v.trim()),
         ),
         const SizedBox(height: 16),
         Text(l.t('chooseAvatar'),
@@ -3554,8 +3602,8 @@ class _RouteResult {
   final double distanceM;
   final double durationS;
   final bool fallback;
-  const _RouteResult(
-      this.points, this.distanceM, this.durationS, this.fallback);
+  final String nextTurn;
+  const _RouteResult(this.points, this.distanceM, this.durationS, this.fallback, [this.nextTurn = '']);
 }
 
 class MapPage extends StatefulWidget {
@@ -3597,6 +3645,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
   double _routeDurationS = 0;
   double? _remainingM;
   double? _remainingS;
+  String _nextTurn = '';
   StreamSubscription<Position>? _posSub;
   bool _arrivedShown = false;
   DateTime _lastReroute = DateTime.fromMillisecondsSinceEpoch(0);
@@ -3692,8 +3741,14 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
         }
         return false;
       }
-      final pos = await Geolocator.getCurrentPosition();
-      if (!mounted) return false;
+      final last = await Geolocator.getLastKnownPosition();
+      if (last != null && mounted) {
+        setState(() => _myPos = LatLng(last.latitude, last.longitude));
+        if (move) _animatedMove(_myPos!, 17.5);
+      }
+      final pos = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(accuracy: LocationAccuracy.medium, timeLimit: Duration(seconds: 8)));
+      if (!mounted) return last != null;
       setState(() => _myPos = LatLng(pos.latitude, pos.longitude));
       if (move) _animatedMove(_myPos!, 17.5);
       return true;
@@ -3733,7 +3788,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
           'https://router.project-osrm.org/route/v1/foot/'
           '${origin.longitude},${origin.latitude};'
           '${dest.lng},${dest.lat}'
-          '?overview=full&geometries=geojson');
+          '?overview=full&geometries=geojson&steps=true');
       final res = await http.get(uri).timeout(const Duration(seconds: 10));
       if (res.statusCode == 200) {
         final m = Map<String, dynamic>.from(jsonDecode(res.body) as Map);
@@ -3751,12 +3806,18 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
           }
           points.add(target);
           if (points.length > 2) {
-            return _RouteResult(
-              points,
-              (route['distance'] as num?)?.toDouble() ?? 0,
-              (route['duration'] as num?)?.toDouble() ?? 0,
-              false,
-            );
+            var turn = '';
+            try {
+              final legs = route['legs'] as List;
+              final steps = (legs.first as Map)['steps'] as List;
+              for (final st in steps) {
+                final m = (st as Map)['maneuver'] as Map?;
+                final type = '${m?['type'] ?? ''} ${m?['modifier'] ?? ''}'.trim();
+                if (type.isNotEmpty && !type.startsWith('depart')) { turn = type; break; }
+              }
+            } catch (_) {}
+            return _RouteResult(points, (route['distance'] as num?)?.toDouble() ?? 0,
+              (route['duration'] as num?)?.toDouble() ?? 0, false, turn);
           }
         }
       }
@@ -3794,6 +3855,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
       _routeFallback = route.fallback;
       _remainingM = route.distanceM;
       _remainingS = route.durationS;
+      _nextTurn = route.nextTurn;
       _routeLoading = false;
     });
     _fitRoute(route.points);
@@ -3831,6 +3893,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
         _routeFallback = route.fallback;
         _remainingM = route.distanceM;
         _remainingS = route.durationS;
+      _nextTurn = route.nextTurn;
       });
     }
     await _posSub?.cancel();
@@ -3945,6 +4008,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
       _routeFallback = route.fallback;
       _remainingM = route.distanceM;
       _remainingS = route.durationS;
+      _nextTurn = route.nextTurn;
     });
   }
 
@@ -4169,7 +4233,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
       _MapType.standard => TileLayer(
           key: const ValueKey('standard'),
           urlTemplate:
-              'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
+              cartoTile('rastertiles/voyager'),
           subdomains: const ['a', 'b', 'c', 'd'],
           userAgentPackageName: ua,
           maxNativeZoom: 19,
@@ -4177,17 +4241,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
     };
   }
 
-  String get _attribution {
-    final base = switch (_mapType) {
-      _MapType.satellite => 'Imagery © Esri',
-      _MapType.terrain => '© OpenTopoMap (CC-BY-SA)',
-      _MapType.standard => '© OpenStreetMap contributors © CARTO',
-    };
-    if (_labels && _mapType != _MapType.standard) {
-      return '$base · © OpenStreetMap contributors © CARTO';
-    }
-    return base;
-  }
+  String get _attribution => _mapType == _MapType.satellite ? 'Imagery © Esri · $mapAttribution' : _mapType == _MapType.terrain ? '© OpenTopoMap (CC-BY-SA) · $mapAttribution' : mapAttribution;
 
   @override
   Widget build(BuildContext context) {
@@ -4231,7 +4285,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
                 TileLayer(
                   key: const ValueKey('labels'),
                   urlTemplate:
-                      'https://{s}.basemaps.cartocdn.com/light_only_labels/{z}/{x}/{y}.png',
+                      labelsTile,
                   subdomains: const ['a', 'b', 'c', 'd'],
                   userAgentPackageName:
                       'com.tayhidofficial.campus_flora_explorer',
@@ -4421,13 +4475,12 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
                       const TextStyle(fontSize: 9, color: Colors.black87)),
             ),
           ),
+          Positioned(right: 12, bottom: (_selected == null ? 90 : _navigating ? 285 : 215) + 58,
+            child: FloatingActionButton.small(heroTag: 'compass', backgroundColor: Colors.white, foregroundColor: kGreen700,
+              onPressed: () => _controller.rotate(0), child: const Icon(Icons.explore_outlined))),
           Positioned(
             right: 12,
-            bottom: _selected == null
-                ? 90
-                : _navigating
-                    ? 340
-                    : 250,
+            bottom: _selected == null ? 90 : _navigating ? 285 : 215,
             child: FloatingActionButton.small(
               heroTag: 'locate',
               backgroundColor: Colors.white,
@@ -4459,7 +4512,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
       elevation: 6,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
@@ -4535,7 +4588,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
       elevation: 6,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
@@ -4578,7 +4631,12 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
                 ),
               ],
             ),
-            const Divider(height: 20),
+            if (_navActive && _nextTurn.isNotEmpty)
+              Container(width: double.infinity, margin: const EdgeInsets.only(top: 8), padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                decoration: BoxDecoration(color: kGreen800, borderRadius: BorderRadius.circular(10)),
+                child: Row(children: [const Icon(Icons.turn_right, color: Colors.white, size: 18), const SizedBox(width: 8),
+                  Expanded(child: Text(_nextTurn, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)))])),
+            const Divider(height: 14),
             if (_routeLoading)
               Row(
                 children: [
@@ -4711,6 +4769,7 @@ class _PlantDetailsPageState extends State<PlantDetailsPage> {
   PlantInfo? _info;
   bool _loadingInfo = true;
   SpeciesStats? _stats;
+  int _statsTab = 0;
 
   @override
   void initState() {
@@ -4892,7 +4951,7 @@ class _PlantDetailsPageState extends State<PlantDetailsPage> {
               children: [
                 TileLayer(
                   urlTemplate:
-                      'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png',
+                      'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
                   subdomains: const ['a', 'b', 'c', 'd'],
                   userAgentPackageName:
                       'com.tayhidofficial.campus_flora_explorer',
@@ -4909,7 +4968,7 @@ class _PlantDetailsPageState extends State<PlantDetailsPage> {
         ),
         const Padding(
           padding: EdgeInsets.only(top: 4),
-          child: Text('© OpenStreetMap contributors © CARTO · iNaturalist',
+          child: Text('Esri · iNaturalist',
               style: TextStyle(fontSize: 9, color: Colors.black54)),
         ),
       ],
@@ -4936,11 +4995,16 @@ class _PlantDetailsPageState extends State<PlantDetailsPage> {
             style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
         Text(l.t('statsSource'),
             style: const TextStyle(fontSize: 12, color: Colors.black54)),
-        const SizedBox(height: 12),
-        Text(l.t('seasonality'),
-            style: const TextStyle(fontWeight: FontWeight.w700)),
         const SizedBox(height: 8),
-        SizedBox(
+        SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
+          for (var i = 0; i <= stats.charts.length; i++)
+            Padding(padding: const EdgeInsets.only(right: 14), child: InkWell(onTap: () => setState(() => _statsTab = i),
+              child: Container(padding: const EdgeInsets.only(bottom: 6), decoration: BoxDecoration(border: Border(bottom: BorderSide(color: _statsTab == i ? kGreen700 : Colors.transparent, width: 3))),
+                child: Text(i == 0 ? l.t('seasonality').toUpperCase() : (widget.data.lang == 1 ? stats.charts[i-1].titleBn : stats.charts[i-1].titleEn).toUpperCase(),
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: _statsTab == i ? kGreen800 : Colors.black54))))),
+        ])),
+        const SizedBox(height: 12),
+        if (_statsTab == 0) SizedBox(
           height: 110,
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.end,
@@ -4967,7 +5031,7 @@ class _PlantDetailsPageState extends State<PlantDetailsPage> {
             ],
           ),
         ),
-        for (final chart in stats.charts) ...[
+        if (_statsTab > 0 && _statsTab <= stats.charts.length) for (final chart in [stats.charts[_statsTab - 1]]) ...[
           const SizedBox(height: 16),
           Text(widget.data.lang == 1 ? chart.titleBn : chart.titleEn,
               style: const TextStyle(fontWeight: FontWeight.w700)),
@@ -5161,7 +5225,7 @@ class _PlantDetailsPageState extends State<PlantDetailsPage> {
       (Icons.eco_outlined, l.t('habit'), l.t(s.habit)),
       (Icons.local_florist_outlined, l.t('floweringSeason'),
           s.floweringLabel),
-      (Icons.apple_outlined, l.t('fruiting'), s.fruiting),
+      (Icons.spa_outlined, l.t('fruiting'), s.fruiting),
       (Icons.public_outlined, l.t('origin'),
           s.native ? l.t('native') : l.t('introduced')),
       (Icons.place_outlined, l.t('location'), l.t(p.landmark)),
@@ -5183,7 +5247,7 @@ class _PlantDetailsPageState extends State<PlantDetailsPage> {
         crossAxisCount: 2,
         mainAxisSpacing: 10,
         crossAxisSpacing: 10,
-        childAspectRatio: 2.55,
+        childAspectRatio: 2.25,
       ),
       itemBuilder: (context, i) {
         final (icon, label, value) = tiles[i];
@@ -5209,9 +5273,9 @@ class _PlantDetailsPageState extends State<PlantDetailsPage> {
                         overflow: TextOverflow.ellipsis),
                     Text(value,
                         style: const TextStyle(
-                            fontSize: 14, fontWeight: FontWeight.w700),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis),
+                            fontSize: 13.5, fontWeight: FontWeight.w700),
+                        maxLines: 2,
+                        overflow: TextOverflow.visible),
                   ],
                 ),
               ),
@@ -6113,7 +6177,7 @@ class _AddPlantPageState extends State<AddPlantPage> {
   }
 
   InputDecoration _dec(String label, {String? hint}) => InputDecoration(
-        labelText: label,
+        label: requiredLabel(label),
         hintText: hint,
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
       );
@@ -6319,6 +6383,8 @@ class _AddPlantPageState extends State<AddPlantPage> {
       _newSpecies = true;
       _scientific.text = scientific;
       if (family.isNotEmpty) _family.text = family;
+      final low = '$english $scientific'.toLowerCase();
+      _habit = low.contains('grass') || low.contains('herb') ? 'Herb' : low.contains('vine') || low.contains('climber') ? 'Climber' : _habit;
       if (english.isNotEmpty) _english.text = english;
       _speciesSearch.text = scientific;
       _suggestions = [];
@@ -6342,11 +6408,12 @@ class _AddPlantPageState extends State<AddPlantPage> {
                     initialCenter: point,
                     initialZoom: 18,
                     onTap: (_, p) => setLocal(() => point = p),
+                    onPositionChanged: (camera, _) => point = camera.center,
                   ),
                   children: [
                     TileLayer(
                       urlTemplate:
-                          'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
+                          cartoTile('rastertiles/voyager'),
                       subdomains: const ['a', 'b', 'c', 'd'],
                       userAgentPackageName:
                           'com.tayhidofficial.campus_flora_explorer',
@@ -6479,6 +6546,10 @@ class _AddPlantPageState extends State<AddPlantPage> {
       snack(context, data.l.t('newSpeciesNeedsNames'));
       return;
     }
+    if (!data.isAdmin && _photoFiles.isEmpty && (editing == null || editing.allPhotoPaths.isEmpty)) {
+      snack(context, data.l.t('photoRequired'));
+      return;
+    }
     final landmark =
         _landmark == 'Others' ? _otherLandmark.text.trim() : _landmark;
     if (landmark.isEmpty) {
@@ -6577,7 +6648,7 @@ class _AddPlantPageState extends State<AddPlantPage> {
         padding: const EdgeInsets.all(16),
         children: [
           const SizedBox(height: 16),
-          Text(data.l.t('photosTitle'),
+          Text('${data.l.t('photosTitle')} *',
               style: const TextStyle(fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),
           if (editing != null && editing.allPhotoPaths.isNotEmpty)
@@ -6686,7 +6757,7 @@ class _AddPlantPageState extends State<AddPlantPage> {
               setState(() => _speciesId = null);
               _gbifLookup(q);
             },
-            decoration: _dec(data.l.t('searchSpecies'),
+            decoration: _dec('${data.l.t('searchSpecies')} *',
                 hint: data.l.t('searchSpeciesHint')),
           ),
           if (_speciesSearch.text.trim().length >= 2) ...[
@@ -6742,7 +6813,7 @@ class _AddPlantPageState extends State<AddPlantPage> {
             Expanded(
                 child: TextField(
                     controller: _english,
-                    decoration: _dec(data.l.t('englishName'),
+                    decoration: _dec('${data.l.t('englishName')} *',
                         hint: data.l.t('englishNameHint')))),
             const SizedBox(width: 10),
             Expanded(
@@ -6756,7 +6827,7 @@ class _AddPlantPageState extends State<AddPlantPage> {
             Expanded(
                 child: TextField(
                     controller: _scientific,
-                    decoration: _dec(data.l.t('scientificNameGbif'),
+                    decoration: _dec('${data.l.t('scientificNameGbif')} *',
                         hint: data.l.t('scientificHint')))),
             const SizedBox(width: 10),
             Expanded(
@@ -6782,13 +6853,13 @@ class _AddPlantPageState extends State<AddPlantPage> {
                   child: TextField(
                       controller: _lat,
                       keyboardType: TextInputType.number,
-                      decoration: _dec(data.l.t('latitude')))),
+                      decoration: _dec('${data.l.t('latitude')} *')))),
               const SizedBox(width: 10),
               Expanded(
                   child: TextField(
                       controller: _lng,
                       keyboardType: TextInputType.number,
-                      decoration: _dec(data.l.t('longitude')))),
+                      decoration: _dec('${data.l.t('longitude')} *')))),
               const SizedBox(width: 10),
               FilledButton.icon(
                 style: FilledButton.styleFrom(backgroundColor: kGreen700),
@@ -6833,7 +6904,7 @@ class _AddPlantPageState extends State<AddPlantPage> {
           const SizedBox(height: 14),
           DropdownButtonFormField<String>(
             value: _landmark,
-            decoration: _dec(data.l.t('landmark')),
+            decoration: _dec('${data.l.t('landmark')} *')),
             items: kLandmarks
                 .map((h) => DropdownMenuItem(
                     value: h, child: Text(data.l.t(h))))
@@ -7063,7 +7134,7 @@ class ContributionsPage extends StatelessWidget {
                 builder: (_) => PlantDetailsPage(data: data, plant: p)))
             : null,
         child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -7139,7 +7210,7 @@ class ContributionsPage extends StatelessWidget {
   Widget _reportCard(BuildContext context, PlantReport r) {
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -7448,6 +7519,8 @@ class AdminPlantDetailsPage extends StatelessWidget {
                 child: ListTile(
                     leading: const Icon(Icons.photo_library_outlined),
                     title: Text(data.l.t('noPhotosSubmitted')))),
+          if (plant.isRejected) Container(width: double.infinity, padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: Colors.red.shade50, borderRadius: BorderRadius.circular(12)),
+            child: Text(statusLabel(plant.status, data.lang), style: TextStyle(color: Colors.red.shade800, fontWeight: FontWeight.w900, fontSize: 16))),
           const SizedBox(height: 14),
           ...rows.map((r) => Padding(
                 padding: const EdgeInsets.symmetric(vertical: 5),
@@ -7484,7 +7557,7 @@ class AdminPlantDetailsPage extends StatelessWidget {
                   style: FilledButton.styleFrom(backgroundColor: kGreen700),
                   onPressed: () => _review(context, PlantStatus.approved),
                   icon: const Icon(Icons.check),
-                  label: Text(data.l.t('approve')),
+                  label: Text(data.l.t('approve'), maxLines: 1, softWrap: false),
                 ),
               ),
               const SizedBox(width: 8),
@@ -7494,7 +7567,7 @@ class AdminPlantDetailsPage extends StatelessWidget {
                       backgroundColor: Colors.deepOrange),
                   onPressed: () =>
                       _review(context, PlantStatus.needAttention),
-                  child: Text(data.l.t('needAttention')),
+                  child: FittedBox(child: Text(data.l.t('needAttention'), maxLines: 1, softWrap: false)),
                 ),
               ),
               const SizedBox(width: 8),
@@ -7503,7 +7576,7 @@ class AdminPlantDetailsPage extends StatelessWidget {
                   style: FilledButton.styleFrom(
                       backgroundColor: Colors.red.shade700),
                   onPressed: () => _review(context, PlantStatus.rejected),
-                  child: Text(data.l.t('reject')),
+                  child: Text(data.l.t('reject'), maxLines: 1, softWrap: false),
                 ),
               ),
             ],
@@ -7781,19 +7854,13 @@ class MorePage extends StatelessWidget {
               icon: Icons.description_outlined,
               title: l.t('license'),
               subtitle: 'PolyForm Noncommercial 1.0.0',
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => LicensePage(data: data))),
+            ),
+            _row(
+              icon: Icons.privacy_tip_outlined,
+              title: l.t('privacyPolicy'),
               divider: false,
-              onTap: () => showDialog<void>(
-                context: context,
-                builder: (context) => AlertDialog(
-                  title: Text(l.t('license')),
-                  content: Text(l.t('licenseSummary')),
-                  actions: [
-                    TextButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        child: Text(l.t('close'))),
-                  ],
-                ),
-              ),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => PrivacyPage(data: data))),
             ),
           ]),
           const SizedBox(height: 22),
@@ -7898,10 +7965,11 @@ class _MoreAppsPageState extends State<MoreAppsPage> {
           final (name, desc, url) = _repos[i];
           return Card(
             child: ListTile(
-              leading: const CircleAvatar(
-                backgroundColor: kGreen100,
-                child: Icon(Icons.code, color: kGreen800),
-              ),
+              leading: ClipRRect(borderRadius: BorderRadius.circular(10),
+                child: name.toLowerCase().contains('campus')
+                    ? Image.asset('assets/icon/app_icon_1024.png', width: 44, height: 44, fit: BoxFit.cover)
+                    : Image.network('https://opengraph.githubassets.com/1/tayhidofficial/${url.split('/').last}', width: 44, height: 44, fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => Container(width: 44, height: 44, color: kGreen100, child: const Icon(Icons.code, color: kGreen800)))),
               title: Text(name,
                   style: const TextStyle(fontWeight: FontWeight.bold)),
               subtitle: desc.isEmpty ? null : Text(desc),
@@ -7916,6 +7984,30 @@ class _MoreAppsPageState extends State<MoreAppsPage> {
   }
 }
 
+class LicensePage extends StatelessWidget {
+  final AppData data;
+  const LicensePage({super.key, required this.data});
+  @override
+  Widget build(BuildContext context) {
+    final l = data.l;
+    const credit = 'Campus Flora Explorer by Md Tayhid Hasan — https://github.com/tayhidofficial/campus-flora-explorer — Licensed under PolyForm Noncommercial 1.0.0. Required Notice: Copyright 2026 Md Tayhid Hasan.';
+    return Scaffold(appBar: AppBar(title: Text(l.t('license'))), body: ListView(padding: const EdgeInsets.all(18), children: [
+      Text(l.t('licenseSummary')), const SizedBox(height: 14), Text(l.t('licenseBody')),
+      const SizedBox(height: 20), const SelectableText(credit),
+      const SizedBox(height: 12),
+      FilledButton.icon(style: FilledButton.styleFrom(backgroundColor: kGreen700),
+        onPressed: () async { await Clipboard.setData(const ClipboardData(text: credit)); if (context.mounted) snack(context, l.t('creditCopied')); },
+        icon: const Icon(Icons.copy), label: Text(l.t('copyCredit'))),
+    ]));
+  }
+}
+class PrivacyPage extends StatelessWidget {
+  final AppData data;
+  const PrivacyPage({super.key, required this.data});
+  @override
+  Widget build(BuildContext context) => Scaffold(appBar: AppBar(title: Text(data.l.t('privacyPolicy'))),
+    body: ListView(padding: const EdgeInsets.all(18), children: [Text(data.l.t('privacyBody'))]));
+}
 class AboutPage extends StatelessWidget {
   final AppData data;
   const AboutPage({super.key, required this.data});

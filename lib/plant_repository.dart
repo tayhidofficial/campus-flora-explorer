@@ -415,20 +415,25 @@ class PlantRepository {
     }
   }
 
-  Future<bool> saveProfile(UserProfile profile) async {
+  Future<bool?> usernameAvailable(String name) async {
     try {
-      await _db.from('profiles').upsert(profile.toSupabaseRow());
-      return true;
-    } catch (_) {
-      // Degrade if migration-2026-12-21 columns are not applied yet:
-      // core profile still saves, extended fields wait for migration.
+      final r = await _db.rpc('username_available', params: {'p_username': name});
+      return r == true;
+    } catch (_) { return null; }
+  }
+  Future<bool> saveProfile(UserProfile profile) async {
+    for (final row in [profile.toSupabaseRow(), profile.toCoreRow()]) {
       try {
-        await _db.from('profiles').upsert(profile.toCoreRow());
+        await _db.from('profiles').upsert(row).select().single();
+        final saved = await fetchProfile();
+        if (saved != null && saved.fullName == profile.fullName) return true;
+      } catch (_) {}
+      try {
+        await _db.from('profiles').update(row..remove('id')).eq('id', profile.id).select().single();
         return true;
-      } catch (_) {
-        return false;
-      }
+      } catch (_) {}
     }
+    return false;
   }
 
   /// Photo species ID via Supabase Edge Function `identify-plant`.
