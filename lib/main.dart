@@ -4523,7 +4523,7 @@ class _HomePageState extends State<HomePage> {
     final s = widget.data.speciesOf(p);
     return InkWell(
       onTap: () => Navigator.of(context).push(_SmoothRoute(
-          builder: (_) => PlantDetailsPage(data: data, plant: p))),
+          builder: (_) => PlantDetailsPage(data: widget.data, plant: p))),
       child: Container(
         width: width,
         decoration: BoxDecoration(
@@ -4582,7 +4582,7 @@ class _HomePageState extends State<HomePage> {
             '${widget.data.l.t(p.landmark)} · ${formatDistance(d)}${p.sample ? ' · ${widget.data.l.t('sampleData')}' : ''}'),
         trailing: const Icon(Icons.chevron_right),
         onTap: () => Navigator.of(context).push(_SmoothRoute(
-            builder: (_) => PlantDetailsPage(data: data, plant: p))),
+            builder: (_) => PlantDetailsPage(data: widget.data, plant: p))),
       ),
     );
   }

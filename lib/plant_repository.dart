@@ -489,6 +489,15 @@ class PlantRepository {
     }
   }
 
+  /// Manual database backup to Google Drive (admin only, checked
+  /// server-side in the backup-to-drive Edge Function).
+  Future<bool> runBackupNow() async {
+    try {
+      final res = await _db.functions.invoke('backup-to-drive', body: {});
+      return res.data is Map && res.data['ok'] == true;
+    } catch (_) { return false; }
+  }
+
   /// Generic password sign-in. Whether the account has any special
   /// access is decided by the server after sign-in.
   Future<bool> passwordLogin(String email, String password) async {
