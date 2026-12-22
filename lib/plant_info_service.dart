@@ -721,7 +721,7 @@ extension SpeciesStatsService on PlantInfoService {
     try {
       final taxaUri = Uri.https('api.inaturalist.org',
           '/v1/taxa/autocomplete', {'q': sci, 'per_page': '5'});
-      final taxaRes = await http.get(taxaUri).timeout(_timeout);
+      final taxaRes = await http.get(taxaUri).timeout(PlantInfoService._timeout);
       if (taxaRes.statusCode != 200) return null;
       final taxa =
           (jsonDecode(taxaRes.body)['results'] as List?) ?? const [];
@@ -745,7 +745,7 @@ extension SpeciesStatsService on PlantInfoService {
         try {
           final uri = Uri.https('api.inaturalist.org', '/v1/observations/histogram',
               {'taxon_id': '$taxonId', 'interval': 'month_of_year', ...extra});
-          final r = await http.get(uri).timeout(_timeout);
+          final r = await http.get(uri).timeout(PlantInfoService._timeout);
           if (r.statusCode == 200) {
             final m = (jsonDecode(r.body)['results']?['month_of_year'] as Map?) ?? const {};
             m.forEach((k, v) { final i = int.tryParse(k.toString()); if (i != null && i >= 1 && i <= 12) months[i - 1] = (v as num).toInt(); });
@@ -792,7 +792,7 @@ extension SpeciesStatsService on PlantInfoService {
               'term_id': '$termId',
               'term_value_id': '${v.$1}',
             });
-            final r = await http.get(uri).timeout(_timeout);
+            final r = await http.get(uri).timeout(PlantInfoService._timeout);
             if (r.statusCode == 200) {
               final m = (jsonDecode(r.body)['results']?['month_of_year'] as Map?) ?? const {};
               m.forEach((k, val) { final i = int.tryParse(k.toString()); if (i != null && i >= 1 && i <= 12) months[i - 1] = (val as num).toInt(); });
@@ -832,7 +832,7 @@ extension SpeciesStatsService on PlantInfoService {
     try {
       final taxaUri = Uri.https('api.inaturalist.org',
           '/v1/taxa/autocomplete', {'q': sci, 'per_page': '5'});
-      final taxaRes = await http.get(taxaUri).timeout(_timeout);
+      final taxaRes = await http.get(taxaUri).timeout(PlantInfoService._timeout);
       if (taxaRes.statusCode != 200) return null;
       final taxa = (jsonDecode(taxaRes.body)['results'] as List?) ?? const [];
       int? taxonId;
@@ -847,7 +847,7 @@ extension SpeciesStatsService on PlantInfoService {
         'taxon_id': '$taxonId', 'interval': 'month_of_year',
         'term_id': '12', 'term_value_id': '13',
       });
-      final r = await http.get(uri).timeout(_timeout);
+      final r = await http.get(uri).timeout(PlantInfoService._timeout);
       if (r.statusCode != 200) return null;
       final m = (jsonDecode(r.body)['results']?['month_of_year'] as Map?) ?? const {};
       final count = (m['$month'] as num?)?.toInt() ?? 0;
@@ -875,7 +875,7 @@ extension SpeciesStatsService on PlantInfoService {
     try {
       final taxaUri = Uri.https('api.inaturalist.org',
           '/v1/taxa/autocomplete', {'q': sci, 'per_page': '5'});
-      final taxaRes = await http.get(taxaUri).timeout(_timeout);
+      final taxaRes = await http.get(taxaUri).timeout(PlantInfoService._timeout);
       if (taxaRes.statusCode != 200) return null;
       final taxa = (jsonDecode(taxaRes.body)['results'] as List?) ?? const [];
       int? taxonId;
@@ -890,7 +890,7 @@ extension SpeciesStatsService on PlantInfoService {
         'taxon_id': '$taxonId', 'interval': 'month_of_year',
         'term_id': '12', 'term_value_id': '13',
       });
-      final r = await http.get(uri).timeout(_timeout);
+      final r = await http.get(uri).timeout(PlantInfoService._timeout);
       if (r.statusCode != 200) return null;
       final m = (jsonDecode(r.body)['results']?['month_of_year'] as Map?) ?? const {};
       final current = (m['$month'] as num?)?.toInt() ?? 0;

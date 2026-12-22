@@ -108,6 +108,9 @@ class PlantRepository {
 
   SupabaseClient get _db => Supabase.instance.client;
 
+  /// Public client for realtime channel subscription in the UI layer.
+  SupabaseClient get client => _db;
+
   // ---- Online reads -------------------------------------------------
 
   /// Approved plants + all species from Supabase. Throws on network /

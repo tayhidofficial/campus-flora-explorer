@@ -9369,7 +9369,7 @@ class ContributionsPage extends StatelessWidget {
         actions: [
           LangToggle(lang: data.lang, onChanged: data.onLangChange),
           IconButton(
-              icon: const Icon(Icons.refresh), onPressed: _load),
+              icon: const Icon(Icons.refresh), onPressed: data.onRefresh),
         ],
       ),
       body: !data.isSignedIn
@@ -9732,6 +9732,7 @@ class _AdminPageState extends State<AdminPage> {
   }
 
   Future<void> _reviewReport(BuildContext context, PlantReport r) async {
+    final data = widget.data;
     final note = TextEditingController();
     var hide = false;
     final action = await showDialog<String>(
