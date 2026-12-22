@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -39,13 +41,29 @@ class QueuedSubmission {
 
   /// Compressed photo files on this phone waiting to upload (max 3).
   final List<String> photoFiles;
+  final String ownerId;
+  final int attempts;
+  final String lastError;
   const QueuedSubmission(this.plant, this.species,
-      {this.photoFiles = const []});
+      {this.photoFiles = const [],
+      this.ownerId = '',
+      this.attempts = 0,
+      this.lastError = ''});
+
+  QueuedSubmission copyWith({List<String>? photoFiles, int? attempts, String? lastError}) =>
+      QueuedSubmission(plant, species,
+          photoFiles: photoFiles ?? this.photoFiles,
+          ownerId: ownerId,
+          attempts: attempts ?? this.attempts,
+          lastError: lastError ?? this.lastError);
 
   Map<String, dynamic> toJson() => {
         'plant': plant.toJson(),
         'species': species.toJson(),
         'photoFiles': photoFiles,
+        'ownerId': ownerId,
+        'attempts': attempts,
+        'lastError': lastError,
       };
 
   factory QueuedSubmission.fromJson(Map<String, dynamic> j) =>
@@ -55,6 +73,9 @@ class QueuedSubmission {
         photoFiles: ((j['photoFiles'] as List?) ?? const [])
             .map((e) => e.toString())
             .toList(),
+        ownerId: (j['ownerId'] ?? '').toString(),
+        attempts: (j['attempts'] as num?)?.toInt() ?? 0,
+        lastError: (j['lastError'] ?? '').toString(),
       );
 }
 
@@ -68,6 +89,17 @@ class QueuedSubmission {
 ///    back to the clearly-marked sample seed data.
 ///  * Submissions made offline are queued locally and synced when the
 ///    network returns. Seed sample plants are never uploaded.
+/// Outcome of a submission attempt. [queued] is true only for a
+/// genuine network failure; server rejections (missing profile,
+/// RLS, photo rule, bad data) are reported, never silently queued
+/// as "offline" — that hid real errors and starved admin approval.
+class SubmitResult {
+  final bool ok;
+  final bool queued;
+  final String error;
+  const SubmitResult(this.ok, {this.queued = false, this.error = ''});
+}
+
 class PlantRepository {
   static const _kCachePlants = 'cache_approved_plants';
   static const _kCacheSpecies = 'cache_species';
@@ -106,22 +138,71 @@ class PlantRepository {
 
   // ---- Submissions --------------------------------------------------
 
-  /// Sends one plant (and its species row if needed) to Supabase.
-  /// Returns true when the server accepted it; false when it could
-  /// not be sent (offline / server error) and was queued locally for
-  /// automatic sync later. Never throws.
-  Future<bool> submitPlant(Plant plant, Species species,
+  bool _isNetworkError(Object e) =>
+      e is SocketException ||
+      e is TimeoutException ||
+      e is HttpException ||
+      e.runtimeType.toString().contains('ClientException') ||
+      e.runtimeType.toString().contains('AuthRetryableFetchException') ||
+      e.toString().contains('Failed host lookup') ||
+      e.toString().contains('Connection closed') ||
+      e.toString().contains('Network is unreachable');
+
+  String _errorText(Object e) {
+    if (e is PostgrestException) return e.message;
+    if (e is StorageException) return e.message;
+    if (e is AuthException) return e.message;
+    return e.toString().replaceFirst('Exception: ', '');
+  }
+
+  /// Sends one plant (and its species row if needed) to Supabase and
+  /// READ-BACK VERIFIES the pending row, so "submitted" always means
+  /// the admin queue really has it. Only genuine network failures
+  /// queue offline; server rejections return their real error.
+  Future<SubmitResult> submitPlantResult(Plant plant, Species species,
       {List<String> photoFiles = const []}) async {
+    final uid = currentUserId;
+    if (uid == null) {
+      return const SubmitResult(false, error: 'not signed in');
+    }
     try {
-      final ready = await _uploadPhotos(plant, photoFiles);
-      await _insertPlant(ready, species);
-      return true;
-    } catch (_) {
-      await _enqueue(
-          QueuedSubmission(plant, species, photoFiles: photoFiles));
-      return false;
+      // RLS requires a profile row for species/plant/photo inserts.
+      // A signed-in account without a profile can never submit, so
+      // fail loudly here instead of queueing forever as "offline".
+      await refreshAdminStatus();
+      final profile = await fetchProfile();
+      if (profile == null && !isAdminLoggedIn) {
+        return const SubmitResult(false, error: 'profile_missing');
+      }
+      final ready = await _uploadPhotos(plant, photoFiles)
+          .timeout(const Duration(seconds: 60));
+      await _insertPlant(ready, species)
+          .timeout(const Duration(seconds: 30));
+      // Verify: the row must be readable back (owner/admin RLS).
+      final back = await _db
+          .from('plants')
+          .select('id,status')
+          .eq('id', plant.id)
+          .maybeSingle()
+          .timeout(const Duration(seconds: 15));
+      if (back == null) {
+        return const SubmitResult(false,
+            error: 'server did not store the submission');
+      }
+      return const SubmitResult(true);
+    } catch (e) {
+      if (_isNetworkError(e)) {
+        await _enqueue(QueuedSubmission(plant, species,
+            photoFiles: photoFiles, ownerId: uid, lastError: _errorText(e)));
+        return SubmitResult(false, queued: true, error: _errorText(e));
+      }
+      return SubmitResult(false, error: _errorText(e));
     }
   }
+
+  Future<bool> submitPlant(Plant plant, Species species,
+          {List<String> photoFiles = const []}) async =>
+      (await submitPlantResult(plant, species, photoFiles: photoFiles)).ok;
 
   /// Uploads compressed photos to pending/<user-id>/ and returns the
   /// plant with photoPaths filled. Admin photos also go to pending/
@@ -162,47 +243,59 @@ class PlantRepository {
   Future<bool> updatePlant(Plant plant, Species species,
       {List<String> photoFiles = const []}) async {
     try {
-      try {
-        await _db.from('species').insert(species.toSupabaseRow());
-      } on PostgrestException {
-        // Species row already exists.
-      }
+      await _ensureSpecies(species);
       var ready = plant;
       if (photoFiles.isNotEmpty) {
         ready = await _uploadPhotos(plant, photoFiles);
       }
       final row = ready.toSupabaseRow()..remove('id');
+      List<dynamic> updated;
       try {
-        await _db.from('plants').update(row).eq('id', plant.id);
-      } on PostgrestException {
+        updated = await _db.from('plants').update(row).eq('id', plant.id).select('id');
+      } on PostgrestException catch (e) {
+        if (e.code != 'PGRST204' && !e.message.contains('height_m')) rethrow;
         row.remove('height_m');
-        await _db.from('plants').update(row).eq('id', plant.id);
+        updated = await _db.from('plants').update(row).eq('id', plant.id).select('id');
       }
-      return true;
+      return updated.isNotEmpty;
     } catch (_) {
       return false;
     }
   }
 
-  Future<void> _insertPlant(Plant plant, Species species) async {
-    // The plant row references species(id), and seed species are not
-    // pre-loaded in the database, so make sure the species row exists
-    // first. Insert-only: if the row already exists the insert fails
-    // with a duplicate-key error, which is fine and ignored. (An
-    // upsert would need UPDATE permission, which guests rightly do
-    // not have.) Only the species taxonomy row is created this way —
-    // seed sample *plants* are never uploaded.
-    try {
-      await _db.from('species').insert(species.toSupabaseRow());
-    } on PostgrestException {
-      // Already exists (or not insertable) — the plant insert below
-      // is the real test.
+  Future<void> _ensureSpecies(Species species) async {
+    final existing = await _db
+        .from('species')
+        .select('id,scientific_name')
+        .eq('id', species.id)
+        .maybeSingle();
+    if (existing != null) {
+      final sci = (existing['scientific_name'] ?? '').toString();
+      if (sci.isNotEmpty &&
+          species.scientificName.isNotEmpty &&
+          sci.toLowerCase() != species.scientificName.toLowerCase()) {
+        throw StateError(
+            'species id ${species.id} already used by $sci');
+      }
+      return;
     }
+    // No swallow: if this fails the plant FK would fail anyway, and
+    // the real reason (RLS/profile/rate limit) must reach the user.
+    await _db.from('species').insert(species.toSupabaseRow());
+  }
+
+  Future<void> _insertPlant(Plant plant, Species species) async {
+    await _ensureSpecies(species);
     try {
       await _db.from('plants').insert(plant.toSupabaseRow());
-    } on PostgrestException {
-      final row = plant.toSupabaseRow()..remove('height_m');
-      await _db.from('plants').insert(row);
+    } on PostgrestException catch (e) {
+      if (e.code == '23505') return; // already stored (retry)
+      if (e.code == 'PGRST204' || e.message.contains('height_m')) {
+        final row = plant.toSupabaseRow()..remove('height_m');
+        await _db.from('plants').insert(row);
+      } else {
+        rethrow;
+      }
     }
   }
 
@@ -228,7 +321,7 @@ class PlantRepository {
               await _db.storage.from('plant-photos').move(path, dest);
               moved.add(dest);
             } catch (_) {
-              moved.add(path); // keep original path if move fails
+              return false; // never publish broken pending/ photos
             }
           } else {
             moved.add(path);
@@ -236,14 +329,15 @@ class PlantRepository {
         }
         photoPaths = moved;
       }
-      await _db.from('plants').update({
+      final updated = await _db.from('plants').update({
         'status': status,
         'review_note': note,
         'reviewed_at': DateTime.now().toUtc().toIso8601String(),
         if (photoPaths.isNotEmpty) 'photo_paths': photoPaths,
         if (photoPaths.isNotEmpty) 'photo_path': photoPaths.first,
-      }).eq('id', plantId);
-      return true;
+      }).eq('id', plantId).select('id,status');
+      return updated.isNotEmpty &&
+          updated.first['status'] == status;
     } catch (_) {
       return false;
     }
@@ -452,13 +546,68 @@ class PlantRepository {
   /// columns only if optional columns are missing in the DB.
   Future<bool> saveProfile(UserProfile profile) async {
     try {
-      await _db.from('profiles').upsert(profile.toSupabaseRow()).select('id').single().timeout(const Duration(seconds: 10));
+      await _db.from('profiles').upsert(profile.toSupabaseRow())
+          .select('id').single().timeout(const Duration(seconds: 10));
+    } on PostgrestException catch (e) {
+      // Core-column fallback ONLY when optional columns are missing
+      // (PGRST204); unique/domain/constraint errors must surface.
+      if (e.code != 'PGRST204') return false;
+      try {
+        await _db.from('profiles').upsert(profile.toCoreRow())
+            .select('id').single().timeout(const Duration(seconds: 10));
+      } catch (_) {
+        return false;
+      }
+    } catch (_) {
+      return false;
+    }
+    final back = await fetchProfile();
+    return back != null &&
+        back.id == profile.id &&
+        (profile.username.isEmpty || back.username == profile.username);
+  }
+
+  /// True when a profile already exists for this email (signup
+  /// caution, fix list 7 item 16). Server RPC, exact match only.
+  Future<bool> emailHasAccount(String email) async {
+    try {
+      final r = await _db.rpc('email_has_account',
+          params: {'p_email': email.trim().toLowerCase()});
+      return r == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Admin delete: plant row + its storage photos (RLS admin-only).
+  /// Verified by read-back: row must be gone.
+  Future<bool> deletePlant(Plant plant) async {
+    try {
+      // Row first (verified), then photos: if row delete is denied,
+      // nothing is destroyed.
+      final deleted = await _db
+          .from('plants')
+          .delete()
+          .eq('id', plant.id)
+          .select('id');
+      if (deleted.isEmpty) return false;
+      final back = await _db
+          .from('plants')
+          .select('id')
+          .eq('id', plant.id)
+          .maybeSingle();
+      if (back != null) return false;
+      final paths = plant.allPhotoPaths;
+      if (paths.isNotEmpty) {
+        try {
+          await _db.storage.from('plant-photos').remove(paths);
+        } catch (_) {
+          // Orphan photos are private/unreachable once row is gone.
+        }
+      }
       return true;
     } catch (_) {
-      try {
-        await _db.from('profiles').upsert(profile.toCoreRow()).select('id').single().timeout(const Duration(seconds: 10));
-        return true;
-      } catch (_) { return false; }
+      return false;
     }
   }
   /// Username -> account email via server RPC (migration fix4).
@@ -491,12 +640,29 @@ class PlantRepository {
 
   /// Manual database backup to Google Drive (admin only, checked
   /// server-side in the backup-to-drive Edge Function).
-  Future<bool> runBackupNow() async {
+  Future<({bool ok, String detail})> runBackupNowResult() async {
     try {
-      final res = await _db.functions.invoke('backup-to-drive', body: {});
-      return res.data is Map && res.data['ok'] == true;
-    } catch (_) { return false; }
+      final res = await _db.functions
+          .invoke('backup-to-drive', body: {})
+          .timeout(const Duration(seconds: 120));
+      final data = res.data;
+      if (data is Map && data['ok'] == true) {
+        final errors = data['errors'];
+        if (errors is List && errors.isNotEmpty) {
+          return (ok: false, detail: 'partial: ${errors.join('; ')}');
+        }
+        return (
+          ok: true,
+          detail: '${data['generated_at'] ?? data['bundle'] ?? ''}'
+        );
+      }
+      return (ok: false, detail: '$data');
+    } catch (e) {
+      return (ok: false, detail: _errorText(e));
+    }
   }
+
+  Future<bool> runBackupNow() async => (await runBackupNowResult()).ok;
 
   /// Generic password sign-in. Whether the account has any special
   /// access is decided by the server after sign-in.
@@ -568,11 +734,36 @@ class PlantRepository {
         _kQueue, jsonEncode(queue.map((q) => q.toJson()).toList()));
   }
 
+  /// Copies queued photos out of the temp/cache dir (which Android
+  /// can clear) into app documents, so an offline submission can
+  /// still sync days later.
+  Future<List<String>> _persistPhotos(
+      String plantId, List<String> files) async {
+    if (files.isEmpty) return files;
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final queueDir = Directory('${dir.path}/submission_queue');
+      await queueDir.create(recursive: true);
+      final out = <String>[];
+      for (var i = 0; i < files.length; i++) {
+        final src = File(files[i]);
+        if (!await src.exists()) continue;
+        final dest = '${queueDir.path}/$plantId-${i + 1}.jpg';
+        await src.copy(dest);
+        out.add(dest);
+      }
+      return out;
+    } catch (_) {
+      return files;
+    }
+  }
+
   Future<void> _enqueue(QueuedSubmission item) async {
+    final persisted =
+        await _persistPhotos(item.plant.id, item.photoFiles);
     final queue = await loadQueue();
-    // Same plant queued twice (e.g. double-tap retry) — keep one.
     queue.removeWhere((q) => q.plant.id == item.plant.id);
-    queue.add(item);
+    queue.add(item.copyWith(photoFiles: persisted));
     await _saveQueue(queue);
   }
 
@@ -580,24 +771,75 @@ class PlantRepository {
   /// fail. Returns how many were synced. A queued plant whose id the
   /// server already has (sent earlier, response lost) counts as
   /// synced instead of looping forever.
+  bool _syncing = false;
   Future<int> syncQueue() async {
+    if (_syncing) return 0;
+    _syncing = true;
+    try {
+      return await _syncQueueInner();
+    } finally {
+      _syncing = false;
+    }
+  }
+
+  Future<int> _syncQueueInner() async {
     final queue = await loadQueue();
     if (queue.isEmpty) return 0;
+    final uid = currentUserId;
+    if (uid == null) return 0;
     final remaining = <QueuedSubmission>[];
     var synced = 0;
     for (final item in queue) {
-      try {
-        final ready = await _uploadPhotos(item.plant, item.photoFiles);
-        await _insertPlant(ready, item.species);
-        synced++;
-      } on PostgrestException catch (e) {
-        if (e.code == '23505') {
-          synced++; // duplicate key: already on the server
-        } else {
-          remaining.add(item);
-        }
-      } catch (_) {
+      // Never send another account's queued submission under this
+      // login (owner/RLS would reject it and poison the queue).
+      if (item.ownerId.isNotEmpty && item.ownerId != uid) {
         remaining.add(item);
+        continue;
+      }
+      try {
+        final profile = await fetchProfile();
+        if (profile == null) {
+          remaining.add(item.copyWith(
+              attempts: item.attempts + 1, lastError: 'profile_missing'));
+          continue;
+        }
+        // Drop photo files that no longer exist only if the plant
+        // already has stored paths; otherwise keep for user retry.
+        final existing = <String>[];
+        for (final f in item.photoFiles) {
+          if (await File(f).exists()) existing.add(f);
+        }
+        if (existing.isEmpty &&
+            item.photoFiles.isNotEmpty &&
+            item.plant.allPhotoPaths.isEmpty &&
+            !isAdminLoggedIn) {
+          remaining.add(item.copyWith(
+              attempts: item.attempts + 1,
+              lastError: 'photo file missing on phone'));
+          continue;
+        }
+        final ready = await _uploadPhotos(item.plant, existing)
+            .timeout(const Duration(seconds: 60));
+        await _insertPlant(ready, item.species)
+            .timeout(const Duration(seconds: 30));
+        final back = await _db
+            .from('plants')
+            .select('id')
+            .eq('id', item.plant.id)
+            .maybeSingle();
+        if (back == null) {
+          remaining.add(item.copyWith(
+              attempts: item.attempts + 1,
+              lastError: 'server did not store the submission'));
+        } else {
+          synced++;
+          for (final f in existing) {
+            try { await File(f).delete(); } catch (_) {}
+          }
+        }
+      } catch (e) {
+        remaining.add(item.copyWith(
+            attempts: item.attempts + 1, lastError: _errorText(e)));
       }
     }
     await _saveQueue(remaining);

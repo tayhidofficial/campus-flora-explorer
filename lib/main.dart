@@ -13,6 +13,7 @@ import 'package:http/http.dart' as http;
 import 'package:image_cropper/image_cropper.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:latlong2/latlong.dart' hide Path;
+import 'package:sensors_plus/sensors_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -36,7 +37,7 @@ Future<void> main() async {
   runApp(const FloraApp());
 }
 
-const String kAppVersion = '1.5.0';
+const String kAppVersion = '1.6.0';
 /// True while turn-by-turn navigation runs: shell hides bottom nav.
 final ValueNotifier<bool> kNavigationActive = ValueNotifier<bool>(false);
 
@@ -86,6 +87,7 @@ const List<String> kStudentLevels = [
 ];
 const List<String> kGenders = ['Male', 'Female', 'Hijra (Third Gender)'];
 const List<String> kConditions = ['Healthy', 'Damaged', 'Diseased', 'Dead'];
+const List<String> kThreats = ['None','Branch broken','Disease / pest','May be cut','Construction damage','Water shortage','Litter / pollution','Animal damage','Other'];
 const List<String> kLandmarks = [
   'Administrative Building',
   'Bijoy 24 Hall',
@@ -113,32 +115,6 @@ const List<String> kLandmarks = [
   'Others',
 ];
 
-/// Approximate campus landmark positions for the own label layer
-/// (Google-Maps-like department names on every map type, satellite
-/// included). Coordinates are approximate around the campus centre.
-const List<(String, double, double)> kLandmarkLabels = [
-  ('Administrative Building', 24.01290, 89.23920),
-  ('Department of Botany', 24.01255, 89.24005),
-  ('Department of Chemistry', 24.01239, 89.23941),
-  ('Department of Physics', 24.01247, 89.23881),
-  ('Department of Bangla', 24.01235, 89.23945),
-  ('Department of Zoology', 24.01220, 89.24025),
-  ('Department of Economics', 24.01260, 89.23895),
-  ('Central Library', 24.01210, 89.23980),
-  ('Botanical Garden', 24.01170, 89.24045),
-  ('Cafeteria', 24.01195, 89.23915),
-  ('Gymnasium', 24.01261, 89.23946),
-  ('Shaheed Minar', 24.01245, 89.23960),
-  ('Main Gate', 24.01173, 89.23835),
-  ('Degree Gate', 24.01345, 89.23870),
-  ('Bijoy 24 Hall', 24.01380, 89.24060),
-  ('July 36 Hall', 24.01085, 89.24030),
-  ('Kamal Uddin Hall', 24.01065, 89.23895),
-  ('Kamal Uddin Math', 24.01105, 89.23935),
-  ('BNCC Playground', 24.01330, 89.24100),
-  ('Dormitory', 24.01360, 89.23910),
-  ("Principal's Residence", 24.01315, 89.23855),
-];
 
 List<String> avatarsForRole(String role) {
   switch (role) {
@@ -237,6 +213,48 @@ class L {
   const L(this.lang);
   String t(String key) => (_labels[key] ?? [key, key])[lang];
   static const Map<String, List<String>> _labels = {
+    'noPlantsYet': ['No approved plants yet — real field data will appear here', 'এখনো অনুমোদিত গাছ নেই — আসল মাঠের ডেটা এখানে আসবে'],
+    'dobTooYoung': ['Date of birth must show age 12 or above (DD-MM-YYYY)', 'জন্মতারিখে বয়স কমপক্ষে ১২ বছর হতে হবে (DD-MM-YYYY)'],
+    'emailAlreadyAccount': ['An account already exists with this email. Please log in.', 'এই ইমেইলে আগেই অ্যাকাউন্ট খোলা আছে। অনুগ্রহ করে লগইন করুন।'],
+    'completeProfileFirst': ['Complete your profile first, then add plants', 'আগে প্রোফাইল সম্পূর্ণ করুন, তারপর গাছ যোগ করুন'],
+    'submitFailed': ['Could not submit: {error}', 'জমা দেওয়া যায়নি: {error}'],
+    'profileMissingError': ['Profile not found — complete your profile first', 'প্রোফাইল পাওয়া যায়নি — আগে প্রোফাইল সম্পূর্ণ করুন'],
+    'weatherDashboard': ['Weather dashboard', 'আবহাওয়া ড্যাশবোর্ড'],
+    'weatherHealthy': ['Healthy weather', 'স্বাস্থ্যকর আবহাওয়া'],
+    'weatherModerate': ['Moderate air — sensitive people take care', 'মাঝারি বাতাস — সংবেদনশীলরা সতর্ক থাকুন'],
+    'weatherUnhealthy': ['Unhealthy air — mask recommended', 'অস্বাস্থ্যকর বাতাস — মাস্ক ব্যবহার করুন'],
+    'weatherVeryUnhealthy': ['Very unhealthy air — avoid outdoor work', 'খুব অস্বাস্থ্যকর বাতাস — বাইরের কাজ এড়িয়ে চলুন'],
+    'weatherRain': ['Rain now — take an umbrella', 'এখন বৃষ্টি — ছাতা নিন'],
+    'weatherHot': ['Very hot — drink water, stay in shade', 'খুব গরম — পানি পান করুন, ছায়ায় থাকুন'],
+    'weatherLive': ['Live · updates automatically', 'লাইভ · নিজে নিজে আপডেট হয়'],
+    'feelsLike': ['Feels like', 'অনুভূত তাপমাত্রা'],
+    'dewPoint': ['Dew point', 'শিশিরাঙ্ক'],
+    'pressure': ['Pressure', 'চাপ'],
+    'cloudCover': ['Cloud cover', 'মেঘের পরিমাণ'],
+    'precipitation': ['Precipitation', 'বৃষ্টিপাত'],
+    'windGust': ['Wind gust', 'দমকা বাতাস'],
+    'magneticField': ['Magnetic field', 'চৌম্বক ক্ষেত্র'],
+    'notificationsSettings': ['Notification settings', 'বিজ্ঞপ্তির সেটিংস'],
+    'refreshLimit': ['Manual refresh is once per 12 hours. Data updates automatically in real time.', 'ম্যানুয়াল রিফ্রেশ ১২ ঘণ্টায় একবার। ডেটা নিজে নিজে রিয়েল-টাইমে আপডেট হয়।'],
+    'refreshAvailableIn': ['Next manual refresh in {time}', 'পরের ম্যানুয়াল রিফ্রেশ {time} পরে'],
+    'dataSection': ['Data', 'ডাটা'],
+    'notificationSettings': ['Notifications', 'নোটিফিকেশন'],
+    'notificationSettingsSub': ['Notification preferences', 'নোটিফিকেশন পছন্দ'],
+    'refreshWait': ['Data updates live. Manual refresh again in {hours}.', 'ডাটা লাইভ আপডেট হয়। {hours} পরে আবার ম্যানুয়াল রিফ্রেশ করা যাবে।'],
+    'deletePlant': ['Delete plant', 'গাছ মুছে ফেলুন'],
+    'deletePlantConfirm': ['Delete this plant from the database and its photos? This cannot be undone.', 'ডাটাবেস ও ছবিসহ এই গাছ মুছে ফেলবেন? এটি ফেরানো যাবে না।'],
+    'plantDeleted': ['Plant deleted', 'গাছ মুছে ফেলা হয়েছে'],
+    'delete': ['Delete', 'মুছুন'],
+    'None': ['None', 'নেই'],
+    'Branch broken': ['Branch broken', 'ডাল ভাঙা'],
+    'Disease / pest': ['Disease / pest', 'রোগ / পোকা'],
+    'May be cut': ['May be cut', 'কাটা হতে পারে'],
+    'Construction damage': ['Construction damage', 'নির্মাণে ক্ষতি'],
+    'Water shortage': ['Water shortage', 'পানির অভাব'],
+    'Litter / pollution': ['Litter / pollution', 'ময়লা / দূষণ'],
+    'Animal damage': ['Animal damage', 'প্রাণীর ক্ষতি'],
+    'Other': ['Other (write below)', 'অন্যান্য (নিচে লিখুন)'],
+    'threatsManual': ['Write the threat manually', 'ঝুঁকিটি নিজে লিখুন'],
     'home': ['Home', 'হোম'],
     'map': ['Map', 'মানচিত্র'],
     'more': ['More', 'আরও'],
@@ -381,7 +399,7 @@ class L {
     'weatherTemp': ['Temperature', 'তাপমাত্রা'],
     'weatherWind': ['Wind speed', 'বাতাসের গতি'],
     'weatherHumidity': ['Humidity', 'আর্দ্রতা'],
-    'weatherMagnetic': ['Geomagnetic Kp', 'ভূচৌম্বক Kp'],
+    'weatherMagnetic': ['Magnetic field (μT)', 'চৌম্বক ক্ষেত্র (μT)'],
     'weatherUv': ['UV index', 'UV সূচক'],
     'weatherAqi': ['Air quality (US AQI)', 'বাতাসের মান (US AQI)'],
     'waitingToSync': ['{count} waiting to sync', '{count}টি সিঙ্কের অপেক্ষায়'],
@@ -966,6 +984,7 @@ class _FloraAppState extends State<FloraApp> {
   _UpdateState _updateState = _UpdateState.checking;
   _UpdateInfo? _updateInfo;
   bool _campusSelected = false;
+  int _returnTab = 0;
   bool _authSkipped = false;
   int _lang = 0;
   Set<String> _favorites = {};
@@ -978,17 +997,16 @@ class _FloraAppState extends State<FloraApp> {
   List<QueuedSubmission> _queue = [];
   UserProfile? _profile;
   DataSource _dataSource = DataSource.sampleOnly;
+  dynamic _realtimeChannel;
+  Timer? _realtimeDebounce;
 
   bool get _isAdmin => _repo.isAdminLoggedIn;
   bool get _isSignedIn => _repo.isSignedIn;
 
   List<Species> get _allSpecies => [
-        ...seedSpecies,
-        ..._remoteSpecies
-            .where((s) => !seedSpecies.any((seed) => seed.id == s.id)),
-        ..._queue.map((q) => q.species).where((s) =>
-            !seedSpecies.any((seed) => seed.id == s.id) &&
-            !_remoteSpecies.any((r) => r.id == s.id)),
+        ..._remoteSpecies,
+        ..._queue.map((q) => q.species)
+            .where((s) => !_remoteSpecies.any((r) => r.id == s.id)),
         ..._myPlants
             .map((p) => _remoteSpecies.where((s) => s.id == p.speciesId))
             .expand((e) => e),
@@ -997,8 +1015,7 @@ class _FloraAppState extends State<FloraApp> {
   List<Plant> get _plants {
     final seen = <String>{};
     return [
-      ...seedPlants,
-      ..._remotePlants.where((p) => p.isApproved),
+      ..._remotePlants.where((p) => p.isApproved && !p.sample),
       ..._queue.map((q) => q.plant).where((p) => p.isApproved),
     ].where((p) => seen.add(p.id)).toList();
   }
@@ -1007,9 +1024,7 @@ class _FloraAppState extends State<FloraApp> {
     final approvedIds = _plants.map((p) => p.speciesId).toSet();
     final seen = <String>{};
     return _allSpecies
-        .where((s) =>
-            seedSpecies.any((seed) => seed.id == s.id) ||
-            approvedIds.contains(s.id))
+        .where((s) => approvedIds.contains(s.id))
         .where((s) => seen.add(s.id))
         .toList();
   }
@@ -1035,6 +1050,47 @@ class _FloraAppState extends State<FloraApp> {
   void initState() {
     super.initState();
     _load();
+    _subscribeRealtime();
+  }
+
+  @override
+  void dispose() {
+    _realtimeDebounce?.cancel();
+    try {
+      _repo.client.removeChannel(_realtimeChannel);
+    } catch (_) {}
+    super.dispose();
+  }
+
+  /// Live database updates: any plant/report change (new pending
+  /// submission, approval, rejection) refreshes the app within
+  /// seconds — admin approval panel never needs manual refresh.
+  void _subscribeRealtime() {
+    try {
+      _realtimeChannel = _repo.client
+          .channel('campus-flora-live')
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'plants',
+            callback: (_) => _realtimeRefresh(),
+          )
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'reports',
+            callback: (_) => _realtimeRefresh(),
+          )
+          .subscribe();
+    } catch (_) {}
+  }
+
+  void _realtimeRefresh() {
+    _realtimeDebounce?.cancel();
+    _realtimeDebounce =
+        Timer(const Duration(milliseconds: 800), () {
+      if (mounted && !_loading) _refresh();
+    });
   }
 
   Future<void> _load() async {
@@ -1339,7 +1395,9 @@ class _FloraAppState extends State<FloraApp> {
           _refresh();
         },
         onResetCampus: () {
-          setState(() => _campusSelected = false);
+          // From Settings (More tab): after choosing, return to
+          // the Settings/More tab, not Home (fix list 7 item 15).
+          setState(() { _campusSelected = false; _returnTab = 3; });
           _save();
         },
       );
@@ -1424,7 +1482,7 @@ class _FloraAppState extends State<FloraApp> {
                       )
                     : KeyedSubtree(
                         key: const ValueKey('main'),
-                        child: MainShell(data: _data),
+                        child: MainShell(data: _data, initialTab: _returnTab),
                       ),
       ),
     );
@@ -2000,13 +2058,19 @@ class ProfileFormState extends State<ProfileForm> {
     session = TextEditingController(text: i?.session ?? '');
     phone = TextEditingController(text: i?.phone ?? '');
     address = TextEditingController(text: i?.address ?? '');
-    dateOfBirth = TextEditingController(text: i?.dateOfBirth ?? '');
+    dateOfBirth = TextEditingController(
+        text: () {
+      final raw = i?.dateOfBirth ?? '';
+      final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(raw);
+      return m == null ? raw : '${m.group(3)}-${m.group(2)}-${m.group(1)}';
+    }());
     bio = TextEditingController(text: i?.bio ?? '');
     residence = i?.residence ?? '';
     bloodGroup = i?.bloodGroup ?? '';
     favouritePlant = i?.favouritePlant ?? '';
     _usernameEdited = (i?.username ?? '').isNotEmpty;
-    fullName.addListener(_autoUsername);
+    email.addListener(_autoUsername);
+    _autoUsername();
     _favSearch.text = favouritePlant;
     if (i != null) {
       role = i.role;
@@ -2032,13 +2096,13 @@ class ProfileFormState extends State<ProfileForm> {
 
   void _autoUsername() {
     if (_usernameEdited) return;
-    final first = fullName.text.trim().toLowerCase().split(RegExp(r'[^a-z]+')).firstWhere((e) => e.isNotEmpty, orElse: () => '');
-    if (first.isEmpty) return;
-    final current = username.text;
-    if (current.startsWith(first) && RegExp(r'^[a-z]+[0-9]{3,6}$').hasMatch(current)) return;
-    final digits = 3 + math.Random().nextInt(4);
-    final num = math.Random().nextInt(math.pow(10, digits).toInt()).toString().padLeft(digits, '0');
-    username.text = '$first$num';
+    // Fix list 7 item 17: username = email part before '@',
+    // sanitised to the allowed username characters.
+    final raw = email.text.trim().toLowerCase().split('@').first;
+    final prefix = raw.replaceAll(RegExp(r'[^a-z0-9._]'), '');
+    if (prefix.length < 3) return;
+    if (username.text == prefix) return;
+    username.text = prefix;
     _checkUsername();
   }
   void _checkUsername() {
@@ -2047,7 +2111,22 @@ class ProfileFormState extends State<ProfileForm> {
     if (name.length < 3) { if (mounted) setState(() => _usernameAvailable = null); return; }
     _usernameTimer = Timer(const Duration(milliseconds: 500), () async {
       final ok = await PlantRepository().usernameAvailable(name);
-      if (mounted && username.text.trim().toLowerCase() == name) setState(() => _usernameAvailable = ok);
+      if (!mounted || username.text.trim().toLowerCase() != name) return;
+      if (ok == false && !_usernameEdited) {
+        // Same prefix on another domain: keep the prefix, add the
+        // smallest free numeric suffix so signup is not blocked.
+        for (var i = 2; i <= 99; i++) {
+          final candidate = '$name$i';
+          if (await PlantRepository().usernameAvailable(candidate) == true) {
+            if (mounted && !_usernameEdited) {
+              username.text = candidate;
+              setState(() => _usernameAvailable = true);
+            }
+            return;
+          }
+        }
+      }
+      if (mounted) setState(() => _usernameAvailable = ok);
     });
   }
 
@@ -2058,6 +2137,23 @@ class ProfileFormState extends State<ProfileForm> {
     if (role.isEmpty || gender.isEmpty || (role == 'Student' && studentLevel.isEmpty)) return l.t('pleaseSelect');
     if (departmentRequired(role) && department.text.trim().length < 2) {
       return l.t('enterDepartment');
+    }
+    final dobText = dateOfBirth.text.trim();
+    if (dobText.isNotEmpty) {
+      final m = RegExp(r'^(\d{2})-(\d{2})-(\d{4})$').firstMatch(dobText);
+      DateTime? dob;
+      if (m != null) {
+        dob = DateTime(int.parse(m.group(3)!), int.parse(m.group(2)!),
+            int.parse(m.group(1)!));
+        // Reject overflow dates like 31-02-2010.
+        if (dob.day != int.parse(m.group(1)!) ||
+            dob.month != int.parse(m.group(2)!)) {
+          dob = null;
+        }
+      }
+      final now = DateTime.now();
+      final minDob = DateTime(now.year - 12, now.month, now.day);
+      if (dob == null || dob.isAfter(minDob)) return l.t('dobTooYoung');
     }
     _autoUsername();
     final uname = username.text.trim().toLowerCase();
@@ -2242,7 +2338,35 @@ class ProfileFormState extends State<ProfileForm> {
         const SizedBox(height: 12),
         TextField(
             controller: dateOfBirth,
-            decoration: _dec(l.t('dateOfBirth'), hint: 'YYYY-MM-DD')),
+            readOnly: true,
+            onTap: () async {
+              final now = DateTime.now();
+              final maxDob = DateTime(now.year - 12, now.month, now.day);
+              var initial = DateTime(now.year - 18, now.month, now.day);
+              final m = RegExp(r'^(\d{2})-(\d{2})-(\d{4})$')
+                  .firstMatch(dateOfBirth.text.trim());
+              if (m != null) {
+                initial = DateTime(int.parse(m.group(3)!),
+                    int.parse(m.group(2)!), int.parse(m.group(1)!));
+                if (initial.isAfter(maxDob)) initial = maxDob;
+              }
+              final picked = await showDatePicker(
+                context: context,
+                initialDate: initial,
+                firstDate: DateTime(1900),
+                lastDate: maxDob,
+                helpText: l.t('dateOfBirth'),
+              );
+              if (picked != null && mounted) {
+                setState(() => dateOfBirth.text =
+                    '${picked.day.toString().padLeft(2, '0')}-'
+                    '${picked.month.toString().padLeft(2, '0')}-'
+                    '${picked.year}');
+              }
+            },
+            decoration: _dec(l.t('dateOfBirth'),
+                hint: 'DD-MM-YYYY',
+                suffix: const Icon(Icons.calendar_month_outlined))),
         const SizedBox(height: 12),
         TextField(
             controller: bio, maxLines: 2, decoration: _dec(l.t('bio'))),
@@ -2373,6 +2497,13 @@ class _AuthPageState extends State<AuthPage> {
         return;
       }
       email = _formKey.currentState!.email.text.trim().toLowerCase();
+      if (await widget.data.repo.emailHasAccount(email)) {
+        if (mounted) {
+          snack(context, widget.data.l.t('emailAlreadyAccount'));
+          setState(() => _signupMode = false);
+        }
+        return;
+      }
     } else {
       email = _loginEmail.text.trim().toLowerCase();
       if (!email.contains('@')) {
@@ -2416,9 +2547,19 @@ class _AuthPageState extends State<AuthPage> {
     // Save profile right after signup verification.
     if (_signupMode && _formKey.currentState != null) {
       final uid = widget.data.repo.currentUserId;
-      if (uid != null) {
-        await widget.data.repo.saveProfile(
-            _formKey.currentState!.buildProfile(uid, _pendingEmail));
+      final saved = uid != null &&
+          await widget.data.repo.saveProfile(
+              _formKey.currentState!.buildProfile(uid, _pendingEmail));
+      if (!saved) {
+        if (mounted) {
+          setState(() {
+            _busy = false;
+            _completeProfile = true;
+            _codeSent = false;
+          });
+          snack(context, widget.data.l.t('couldNotSave'));
+        }
+        return;
       }
     }
     if (!mounted) return;
@@ -3153,11 +3294,7 @@ class _ProfilePageState extends State<ProfilePage> {
         data.myPlants.where((plant) => plant.isApproved).length;
     final pending = data.myPlants.where((plant) => plant.isPending).length;
     final memberSince = _memberSince(data);
-    final genderLevel = [
-      if (p != null && p.gender.isNotEmpty) data.l.t(p.gender),
-      if (p != null && p.studentLevel.isNotEmpty)
-        data.l.t(p.studentLevel),
-    ].join(' • ');
+    final genderLevel = (p != null && p.gender.isNotEmpty) ? data.l.t(p.gender) : '';
     return Scaffold(
       body: ListView(
         padding: EdgeInsets.zero,
@@ -3718,13 +3855,14 @@ class _NotificationsPageState extends State<NotificationsPage> {
 
 class MainShell extends StatefulWidget {
   final AppData data;
-  const MainShell({super.key, required this.data});
+  final int initialTab;
+  const MainShell({super.key, required this.data, this.initialTab = 0});
   @override
   State<MainShell> createState() => _MainShellState();
 }
 
 class _MainShellState extends State<MainShell> {
-  int _tab = 0;
+  late int _tab = widget.initialTab;
 
   Future<void> _addPlant() async {
     final data = widget.data;
@@ -3733,6 +3871,18 @@ class _MainShellState extends State<MainShell> {
         builder: (_) => AuthPage(data: data, onDone: data.onAuthChanged),
       ));
       return;
+    }
+    if (data.profile == null && !data.isAdmin) {
+      await data.onRefresh();
+      if (!mounted) return;
+      if (widget.data.profile == null) {
+        snack(context, data.l.t('completeProfileFirst'));
+        await Navigator.of(context).push(_SmoothRoute(
+          builder: (_) => ProfilePage(data: widget.data),
+        ));
+        await data.onRefresh();
+        return;
+      }
     }
     await Navigator.of(context).push(_SmoothRoute(
       builder: (_) => AddPlantPage(data: data),
@@ -3834,33 +3984,132 @@ class _MainShellState extends State<MainShell> {
     );
   }
 }
+/// Live weather for the hero + dashboard (fix list 7 items 7-9).
+/// Open-Meteo forecast + air quality (free, no key), refreshed every
+/// 5 minutes and on location change; magnetic field in μT comes
+/// from the phone magnetometer in real time (device sensor, so it
+/// changes as the phone moves — that is the real local value).
+class _WeatherData {
+  final Map<String, num> v;
+  final DateTime at;
+  const _WeatherData(this.v, this.at);
+}
 
+Future<_WeatherData?> fetchWeather(LatLng coords) async {
+  final lat = coords.latitude;
+  final lng = coords.longitude;
+  try {
+    final results = await Future.wait([
+      http
+          .get(Uri.parse(
+              'https://api.open-meteo.com/v1/forecast?latitude=$lat'
+              '&longitude=$lng&current=temperature_2m,relative_humidity_2m,'
+              'apparent_temperature,dew_point_2m,pressure_msl,cloud_cover,'
+              'precipitation,rain,weather_code,wind_speed_10m,'
+              'wind_direction_10m,wind_gusts_10m'
+              '&hourly=uv_index&forecast_days=1&timezone=auto'))
+          .timeout(const Duration(seconds: 10)),
+      http
+          .get(Uri.parse(
+              'https://air-quality-api.open-meteo.com/v1/air-quality'
+              '?latitude=$lat&longitude=$lng'
+              '&current=us_aqi,pm2_5,pm10,carbon_monoxide,nitrogen_dioxide,'
+              'ozone,sulphur_dioxide&timezone=auto'))
+          .timeout(const Duration(seconds: 10)),
+    ]);
+    final out = <String, num>{};
+    void take(Map cur, Map<String, String> map) {
+      map.forEach((from, to) {
+        if (cur[from] is num) out[to] = cur[from] as num;
+      });
+    }
 
-/// One-line weather in the hero (replaces the subtitle):
-/// temperature, wind, humidity, geomagnetic Kp, UV and US AQI with icons.
-/// Uses the user's current location when permission is granted,
-/// otherwise the campus coordinates; reloads when the rounded
-/// (~1 km) location changes.
-/// Free keyless APIs: Open-Meteo weather + air quality and NOAA SWPC Kp.
-/// Cached 30 min per rounded location in SharedPreferences;
-/// stale cache shows offline.
+    if (results[0].statusCode == 200) {
+      final j = jsonDecode(results[0].body) as Map<String, dynamic>;
+      final cur = (j['current'] as Map?) ?? const {};
+      take(cur, {
+        'temperature_2m': 'temp',
+        'wind_speed_10m': 'wind',
+        'wind_gusts_10m': 'gust',
+        'wind_direction_10m': 'windDir',
+        'relative_humidity_2m': 'humidity',
+        'apparent_temperature': 'feels',
+        'dew_point_2m': 'dew',
+        'pressure_msl': 'pressure',
+        'cloud_cover': 'cloud',
+        'precipitation': 'precip',
+        'rain': 'rain',
+        'weather_code': 'code',
+      });
+      final hourly = (j['hourly'] as Map?) ?? const {};
+      final times = (hourly['time'] as List?) ?? const [];
+      final uvs = (hourly['uv_index'] as List?) ?? const [];
+      final curTime = '${cur['time'] ?? ''}';
+      final hour = (curTime.length >= 13
+              ? int.tryParse(curTime.substring(11, 13))
+              : null) ??
+          DateTime.now().hour;
+      for (var i = 0; i < times.length && i < uvs.length; i++) {
+        if ('${times[i]}'.endsWith('T${hour.toString().padLeft(2, '0')}:00') &&
+            uvs[i] is num) {
+          out['uv'] = uvs[i] as num;
+          break;
+        }
+      }
+    }
+    if (results[1].statusCode == 200) {
+      final j = jsonDecode(results[1].body) as Map<String, dynamic>;
+      final cur = (j['current'] as Map?) ?? const {};
+      take(cur, {
+        'us_aqi': 'aqi',
+        'pm2_5': 'pm25',
+        'pm10': 'pm10',
+        'carbon_monoxide': 'co',
+        'nitrogen_dioxide': 'no2',
+        'ozone': 'o3',
+        'sulphur_dioxide': 'so2',
+      });
+    }
+    if (out.isEmpty) return null;
+    return _WeatherData(out, DateTime.now());
+  } catch (_) {
+    return null;
+  }
+}
+
+String weatherEffectKey(Map<String, num>? w) {
+  if (w == null) return 'weatherLive';
+  final rain = w['rain'] ?? w['precip'] ?? 0;
+  if (rain > 0) return 'weatherRain';
+  final aqi = w['aqi'] ?? 0;
+  if (aqi > 200) return 'weatherVeryUnhealthy';
+  if (aqi > 150) return 'weatherUnhealthy';
+  if ((w['feels'] ?? w['temp'] ?? 0) >= 38) return 'weatherHot';
+  if (aqi > 100) return 'weatherModerate';
+  return 'weatherHealthy';
+}
+
 class HeroWeatherLine extends StatefulWidget {
   final L l;
   final LatLng? position;
-  const HeroWeatherLine({super.key, required this.l, this.position});
+  final AppData data;
+  const HeroWeatherLine(
+      {super.key, required this.l, required this.data, this.position});
   @override
   State<HeroWeatherLine> createState() => _HeroWeatherLineState();
 }
 
 class _HeroWeatherLineState extends State<HeroWeatherLine> {
   Map<String, num>? _w;
+  double? _microTesla;
   String? _loadedKey;
   int _loadSeq = 0;
+  Timer? _timer;
+  StreamSubscription<MagnetometerEvent>? _magSub;
+  DateTime _lastMagUi = DateTime.fromMillisecondsSinceEpoch(0);
 
   LatLng get _coords =>
       widget.position ?? const LatLng(campusLat, campusLng);
-  // Rounded to 2 decimals (~1.1 km) so small GPS jitter does not
-  // refetch, but moving to a new area does.
   String get _cacheKey =>
       '${_coords.latitude.toStringAsFixed(2)}_'
       '${_coords.longitude.toStringAsFixed(2)}';
@@ -3869,6 +4118,35 @@ class _HeroWeatherLineState extends State<HeroWeatherLine> {
   void initState() {
     super.initState();
     _load();
+    // Real-time: weather re-fetched every 5 minutes (Open-Meteo
+    // current data itself updates about every 15 minutes).
+    _timer = Timer.periodic(
+        const Duration(minutes: 5), (_) => _load(force: true));
+    try {
+      _magSub = magnetometerEventStream(
+              samplingPeriod: const Duration(milliseconds: 500))
+          .listen((e) {
+        final magnitude =
+            math.sqrt(e.x * e.x + e.y * e.y + e.z * e.z);
+        final now = DateTime.now();
+        if (now.difference(_lastMagUi) <
+            const Duration(milliseconds: 700)) {
+          _microTesla = magnitude;
+          return;
+        }
+        _lastMagUi = now;
+        if (mounted) setState(() => _microTesla = magnitude);
+      }, onError: (_) {});
+    } catch (_) {
+      // No magnetometer on this device: shows -- μT.
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _magSub?.cancel();
+    super.dispose();
   }
 
   @override
@@ -3877,113 +4155,48 @@ class _HeroWeatherLineState extends State<HeroWeatherLine> {
     if (_cacheKey != _loadedKey) _load();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool force = false}) async {
     final seq = ++_loadSeq;
     final key = _cacheKey;
     _loadedKey = key;
-    final lat = _coords.latitude;
-    final lng = _coords.longitude;
     final prefs = await SharedPreferences.getInstance();
-    final cached = prefs.getString('hero_weather_json_$key');
-    final at = prefs.getInt('hero_weather_at_$key') ?? 0;
-    if (cached != null) {
-      try {
-        final m = (jsonDecode(cached) as Map).cast<String, dynamic>();
-        if (mounted && seq == _loadSeq) {
-          setState(() => _w = m.map((k, v) => MapEntry(k, v as num)));
-        }
-      } catch (_) {}
-      if (_w?['aqi'] != null &&
-          DateTime.now().millisecondsSinceEpoch - at <
-              const Duration(minutes: 30).inMilliseconds) {
-        return;
-      }
-    }
-    try {
-      final results = await Future.wait([
-        http
-            .get(Uri.parse(
-                'https://api.open-meteo.com/v1/forecast?latitude=$lat'
-                '&longitude=$lng&current=temperature_2m,'
-                'relative_humidity_2m,wind_speed_10m'
-                '&hourly=uv_index&forecast_days=1&timezone=auto'))
-            .timeout(const Duration(seconds: 10)),
-        http
-            .get(Uri.parse(
-                'https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json'))
-            .timeout(const Duration(seconds: 10)),
-        http
-            .get(Uri.parse(
-                'https://air-quality-api.open-meteo.com/v1/air-quality'
-                '?latitude=$lat&longitude=$lng'
-                '&current=us_aqi&timezone=auto'))
-            .timeout(const Duration(seconds: 10)),
-      ]);
-      final out = <String, num>{if (cached != null) ...?_w};
-      if (results[0].statusCode == 200) {
-        final j = jsonDecode(results[0].body) as Map<String, dynamic>;
-        final cur = (j['current'] as Map?) ?? const {};
-        if (cur['temperature_2m'] is num) {
-          out['temp'] = cur['temperature_2m'] as num;
-        }
-        if (cur['wind_speed_10m'] is num) {
-          out['wind'] = cur['wind_speed_10m'] as num;
-        }
-        if (cur['relative_humidity_2m'] is num) {
-          out['humidity'] = cur['relative_humidity_2m'] as num;
-        }
-        final hourly = (j['hourly'] as Map?) ?? const {};
-        final times = (hourly['time'] as List?) ?? const [];
-        final uvs = (hourly['uv_index'] as List?) ?? const [];
-        final curTime = '${cur['time'] ?? ''}';
-        final hour = (curTime.length >= 13
-                ? int.tryParse(curTime.substring(11, 13))
-                : null) ??
-            DateTime.now().hour;
-        for (var i = 0; i < times.length && i < uvs.length; i++) {
-          if ('${times[i]}'.endsWith(
-                  'T${hour.toString().padLeft(2, '0')}:00') &&
-              uvs[i] is num) {
-            out['uv'] = uvs[i] as num;
-            break;
+    if (!force) {
+      final cached = prefs.getString('hero_weather_v2_$key');
+      final at = prefs.getInt('hero_weather_v2_at_$key') ?? 0;
+      if (cached != null) {
+        try {
+          final m = (jsonDecode(cached) as Map).cast<String, dynamic>();
+          if (mounted && seq == _loadSeq) {
+            setState(
+                () => _w = m.map((k, v) => MapEntry(k, v as num)));
           }
+        } catch (_) {}
+        if (DateTime.now().millisecondsSinceEpoch - at <
+            const Duration(minutes: 5).inMilliseconds) {
+          return;
         }
       }
-      if (results[1].statusCode == 200) {
-        final list = jsonDecode(results[1].body) as List;
-        if (list.isNotEmpty && (list.last as Map)['Kp'] is num) {
-          out['kp'] = (list.last as Map)['Kp'] as num;
-        }
-      }
-      if (results[2].statusCode == 200) {
-        final j = jsonDecode(results[2].body) as Map<String, dynamic>;
-        final cur = (j['current'] as Map?) ?? const {};
-        if (cur['us_aqi'] is num) {
-          out['aqi'] = cur['us_aqi'] as num;
-        }
-      }
-      if (out.isNotEmpty) {
-        await prefs.setString('hero_weather_json_$key', jsonEncode(out));
-        await prefs.setInt('hero_weather_at_$key',
-            DateTime.now().millisecondsSinceEpoch);
-        if (mounted && seq == _loadSeq) setState(() => _w = out);
-      }
-    } catch (_) {
-      // Offline: stale cache (if any) stays; no error UI in the hero.
     }
+    final fresh = await fetchWeather(_coords);
+    if (fresh == null || !mounted || seq != _loadSeq) return;
+    await prefs.setString(
+        'hero_weather_v2_$key', jsonEncode(fresh.v));
+    await prefs.setInt('hero_weather_v2_at_$key',
+        DateTime.now().millisecondsSinceEpoch);
+    if (mounted && seq == _loadSeq) setState(() => _w = fresh.v);
   }
 
   Widget _item(IconData icon, String label, String value) {
     return Tooltip(
       message: label,
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(icon, size: 15, color: const Color(0xFFB6FF7A)),
+        Icon(icon, size: 17, color: const Color(0xFFB6FF7A)),
         const SizedBox(width: 3),
         Text(value,
             style: const TextStyle(
                 color: Colors.white,
-                fontSize: 12,
-                fontWeight: FontWeight.w700)),
+                fontSize: 13.5,
+                fontWeight: FontWeight.w800)),
       ]),
     );
   }
@@ -3994,24 +4207,226 @@ class _HeroWeatherLineState extends State<HeroWeatherLine> {
     final w = _w;
     String fmt(String key, int digits, String unit) =>
         w?[key] == null ? '--$unit' : '${w![key]!.toStringAsFixed(digits)}$unit';
-    return FittedBox(
-      fit: BoxFit.scaleDown,
-      alignment: Alignment.centerLeft,
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        _item(Icons.thermostat, l.t('weatherTemp'), fmt('temp', 1, '°C')),
-        const SizedBox(width: 10),
-        _item(Icons.air, l.t('weatherWind'), fmt('wind', 0, ' km/h')),
-        const SizedBox(width: 10),
-        _item(Icons.water_drop, l.t('weatherHumidity'),
-            fmt('humidity', 0, '%')),
-        const SizedBox(width: 10),
-        _item(Icons.explore, l.t('weatherMagnetic'),
-            'Kp ${fmt('kp', 1, '')}'),
-        const SizedBox(width: 10),
-        _item(Icons.wb_sunny, l.t('weatherUv'), 'UV ${fmt('uv', 1, '')}'),
-        const SizedBox(width: 10),
-        _item(Icons.masks, l.t('weatherAqi'), 'AQI ${fmt('aqi', 0, '')}'),
-      ]),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            _item(Icons.thermostat, l.t('weatherTemp'), fmt('temp', 1, '°C')),
+            const SizedBox(width: 10),
+            _item(Icons.air, l.t('weatherWind'), fmt('wind', 0, ' km/h')),
+            const SizedBox(width: 10),
+            _item(Icons.water_drop, l.t('weatherHumidity'),
+                fmt('humidity', 0, '%')),
+            const SizedBox(width: 10),
+            _item(
+                Icons.explore,
+                l.t('magneticField'),
+                _microTesla == null
+                    ? '-- μT'
+                    : '${_microTesla!.toStringAsFixed(1)} μT'),
+            const SizedBox(width: 10),
+            _item(Icons.wb_sunny, l.t('weatherUv'), 'UV ${fmt('uv', 1, '')}'),
+            const SizedBox(width: 10),
+            _item(Icons.masks, l.t('weatherAqi'), 'AQI ${fmt('aqi', 0, '')}'),
+          ]),
+        ),
+        const SizedBox(height: 3),
+        Row(children: [
+          Expanded(
+            child: Text(l.t(weatherEffectKey(w)),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                    color: Color(0xFFD9F99D),
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700)),
+          ),
+          InkWell(
+            onTap: () => Navigator.of(context).push(_SmoothRoute(
+                builder: (_) => WeatherDashboardPage(
+                    data: widget.data, position: widget.position))),
+            borderRadius: BorderRadius.circular(99),
+            child: const Padding(
+              padding: EdgeInsets.all(3),
+              child: Icon(Icons.info_outline,
+                  size: 19, color: Color(0xFFB6FF7A)),
+            ),
+          ),
+        ]),
+      ],
+    );
+  }
+}
+
+/// Real-time weather dashboard (ℹ on the hero): every live value
+/// in cards, auto-refreshing, magnetic field from the phone sensor.
+class WeatherDashboardPage extends StatefulWidget {
+  final AppData data;
+  final LatLng? position;
+  const WeatherDashboardPage(
+      {super.key, required this.data, this.position});
+  @override
+  State<WeatherDashboardPage> createState() => _WeatherDashboardPageState();
+}
+
+class _WeatherDashboardPageState extends State<WeatherDashboardPage> {
+  _WeatherData? _weather;
+  double? _microTesla;
+  Timer? _timer;
+  StreamSubscription<MagnetometerEvent>? _magSub;
+  DateTime _lastMagUi = DateTime.fromMillisecondsSinceEpoch(0);
+
+  LatLng get _coords =>
+      widget.position ?? const LatLng(campusLat, campusLng);
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    _timer = Timer.periodic(
+        const Duration(minutes: 5), (_) => _load());
+    try {
+      _magSub = magnetometerEventStream(
+              samplingPeriod: const Duration(milliseconds: 500))
+          .listen((e) {
+        final magnitude =
+            math.sqrt(e.x * e.x + e.y * e.y + e.z * e.z);
+        final now = DateTime.now();
+        if (now.difference(_lastMagUi) <
+            const Duration(milliseconds: 700)) {
+          _microTesla = magnitude;
+          return;
+        }
+        _lastMagUi = now;
+        if (mounted) setState(() => _microTesla = magnitude);
+      }, onError: (_) {});
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _magSub?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final fresh = await fetchWeather(_coords);
+    if (fresh != null && mounted) setState(() => _weather = fresh);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = widget.data.l;
+    final w = _weather?.v;
+    String fmt(String key, int digits, String unit) =>
+        w?[key] == null ? '--' : '${w![key]!.toStringAsFixed(digits)}$unit';
+    final cards = <(IconData, String, String)>[
+      (Icons.thermostat, l.t('weatherTemp'), fmt('temp', 1, ' °C')),
+      (Icons.device_thermostat, l.t('feelsLike'), fmt('feels', 1, ' °C')),
+      (Icons.water_drop, l.t('weatherHumidity'), fmt('humidity', 0, ' %')),
+      (Icons.dew_point, l.t('dewPoint'), fmt('dew', 1, ' °C')),
+      (Icons.air, l.t('weatherWind'), fmt('wind', 0, ' km/h')),
+      (Icons.wind_power, l.t('windGust'), fmt('gust', 0, ' km/h')),
+      (Icons.speed, l.t('pressure'), fmt('pressure', 0, ' hPa')),
+      (Icons.cloud, l.t('cloudCover'), fmt('cloud', 0, ' %')),
+      (Icons.umbrella, l.t('precipitation'), fmt('precip', 1, ' mm')),
+      (Icons.wb_sunny, l.t('weatherUv'), fmt('uv', 1, '')),
+      (Icons.masks, l.t('weatherAqi'), fmt('aqi', 0, '')),
+      (Icons.blur_on, 'PM2.5', fmt('pm25', 1, ' μg/m³')),
+      (Icons.blur_on, 'PM10', fmt('pm10', 1, ' μg/m³')),
+      (Icons.factory, 'CO', fmt('co', 0, ' μg/m³')),
+      (Icons.factory, 'NO₂', fmt('no2', 1, ' μg/m³')),
+      (Icons.factory, 'O₃', fmt('o3', 1, ' μg/m³')),
+      (Icons.factory, 'SO₂', fmt('so2', 1, ' μg/m³')),
+      (
+        Icons.explore,
+        l.t('magneticField'),
+        _microTesla == null
+            ? '-- μT'
+            : '${_microTesla!.toStringAsFixed(1)} μT'
+      ),
+    ];
+    return Scaffold(
+      appBar: AppBar(title: Text(l.t('weatherDashboard'))),
+      body: RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Container(
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                    colors: [kGreen700, kGreen900]),
+                borderRadius: BorderRadius.circular(22),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(l.t(weatherEffectKey(w)),
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 4),
+                  Text(
+                      '${l.t('weatherLive')} · '
+                      '${_coords.latitude.toStringAsFixed(4)}, '
+                      '${_coords.longitude.toStringAsFixed(4)}',
+                      style: const TextStyle(color: Colors.white70)),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            GridView.count(
+              crossAxisCount: 2,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              mainAxisSpacing: 10,
+              crossAxisSpacing: 10,
+              childAspectRatio: 1.55,
+              children: [
+                for (final (icon, label, value) in cards)
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: const Color(0xFFDCE8DC)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(icon, color: kGreen700, size: 24),
+                        const SizedBox(height: 6),
+                        Text(value,
+                            style: const TextStyle(
+                                fontSize: 19,
+                                fontWeight: FontWeight.bold,
+                                color: kGreen900)),
+                        Text(label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontSize: 12.5, color: Colors.black54)),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            const Text(
+                'Open-Meteo · Open-Meteo Air Quality (CC BY 4.0) · '
+                'magnetic field: phone sensor',
+                style: TextStyle(fontSize: 12, color: Colors.black54)),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -4103,7 +4518,7 @@ class _HomePageState extends State<HomePage> {
     final sourceText = switch (data.dataSource) {
       DataSource.online => l.t('liveData'),
       DataSource.cache => l.t('offlineCached'),
-      DataSource.sampleOnly => l.t('sampleSeedComing'),
+      DataSource.sampleOnly => l.t('noPlantsYet'),
     };
     return Scaffold(
       appBar: AppBar(
@@ -4199,24 +4614,26 @@ class _HomePageState extends State<HomePage> {
                                       CrossAxisAlignment.start,
                                   children: [
                                     Text(l.t('exploreGreenCampus'),
-                                        softWrap: true,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
                                             color: Colors.white,
-                                            fontSize: 21,
-                                            height: 1.15,
+                                            fontSize: 19,
+                                            height: 1.1,
                                             fontWeight: FontWeight.bold)),
-                                    const SizedBox(height: 6),
+                                    const SizedBox(height: 3),
                                     // College name once, in the
                                     // selected language only.
                                     Text(l.t('govtEdwardCollegePabna'),
-                                        softWrap: true,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
                                             color: Colors.white,
-                                            fontSize: 16,
-                                            height: 1.3,
+                                            fontSize: 14.5,
+                                            height: 1.15,
                                             fontWeight: FontWeight.w700)),
-                                    const SizedBox(height: 8),
-                                    HeroWeatherLine(l: l, position: _myPos),
+                                    const SizedBox(height: 7),
+                                    HeroWeatherLine(l: l, data: data, position: _myPos),
                                   ],
                                 ),
                               ),
@@ -4900,13 +5317,18 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
           'https://router.project-osrm.org/route/v1/foot/'
           '${origin.longitude},${origin.latitude};'
           '${dest.lng},${dest.lat}'
-          '?overview=full&geometries=geojson&steps=true');
+          '?overview=full&geometries=geojson&steps=true&alternatives=true');
       final res = await http.get(uri).timeout(const Duration(seconds: 10));
       if (res.statusCode == 200) {
         final m = Map<String, dynamic>.from(jsonDecode(res.body) as Map);
         final routes = (m['routes'] as List?) ?? const [];
         if (m['code'] == 'Ok' && routes.isNotEmpty) {
-          final route = Map<String, dynamic>.from(routes.first as Map);
+          // Shortest-distance route wins (item 22).
+          final sorted = [...routes]..sort((a, b) =>
+              ((a as Map)['distance'] as num? ?? double.infinity)
+                  .compareTo(
+                      (b as Map)['distance'] as num? ?? double.infinity));
+          final route = Map<String, dynamic>.from(sorted.first as Map);
           final coords =
               ((route['geometry'] as Map?)?['coordinates'] as List?) ??
                   const [];
@@ -4928,8 +5350,10 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
                 if (type.isNotEmpty && !type.startsWith('depart')) { turn = type; break; }
               }
             } catch (_) {}
-            return _RouteResult(points, (route['distance'] as num?)?.toDouble() ?? 0,
-              (route['duration'] as num?)?.toDouble() ?? 0, false, turn);
+            final dist = (route['distance'] as num?)?.toDouble() ?? 0;
+            // Walking time from distance (~4.5 km/h): OSRM foot
+            // duration was unrealistic (1.5 km in 2 min).
+            return _RouteResult(points, dist, dist / 1.25, false, turn);
           }
         }
       }
@@ -4938,7 +5362,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
     }
     final d = haversineMeters(
         origin.latitude, origin.longitude, dest.lat, dest.lng);
-    return _RouteResult([origin, target], d, d / 1.388, true);
+    return _RouteResult([origin, target], d, d / 1.25, true);
   }
 
   Future<void> _startDirections(Plant p,
@@ -4955,7 +5379,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
       _remainingM = null;
       _remainingS = null;
     });
-    if (origin == null && _myPos == null) await _locate(move: false);
+    if (origin == null) await _locate(move: false); // fresh fix, never stale
     if (!mounted || _selected?.id != p.id) return;
     // Directions always start from the user's current location
     // unless they explicitly changed the start (Google-style).
@@ -5015,13 +5439,6 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
                     const LatLng(campusLat, campusLng),
                     l.t('campusCentre'), true)),
             ),
-            for (final (name, lat, lng) in kLandmarkLabels)
-              ListTile(
-                leading: const Icon(Icons.place_outlined, color: kGreen700),
-                title: Text(l.t(name)),
-                onTap: () => Navigator.of(context)
-                    .pop((LatLng(lat, lng), l.t(name), true)),
-              ),
             ListTile(
               leading: const Icon(Icons.pin_drop, color: kGreen700),
               title: Text(l.t('pickStartOnMap')),
@@ -5050,13 +5467,16 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
   Future<void> _beginNavigation() async {
     final dest = _selected;
     if (dest == null || _routeLoading) return;
-    if (_myPos == null) await _locate(move: false);
+    await _locate(move: false); // fresh current location at Start
     if (!mounted) return;
     if (_myPos == null) {
       snack(context, widget.data.l.t('couldNotGetGps'));
       return;
     }
-    if (!_originIsGps) {
+    {
+      // Always re-route from the fresh position so one end of the
+      // line is exactly the user, the other exactly the plant.
+      setState(() => _routeLoading = true);
       final route = await _fetchRoute(_myPos!, dest);
       if (!mounted || _selected?.id != dest.id) return;
       setState(() {
@@ -5071,6 +5491,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
         _remainingM = route.distanceM;
         _remainingS = route.durationS;
       _nextTurn = route.nextTurn;
+        _routeLoading = false;
       });
     }
     await _posSub?.cancel();
@@ -5083,7 +5504,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
     _posSub = Geolocator.getPositionStream(
       locationSettings: const LocationSettings(
         accuracy: LocationAccuracy.high,
-        distanceFilter: 5,
+        distanceFilter: 3,
       ),
     ).listen(
       _onNavPosition,
@@ -5142,11 +5563,26 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
     final remaining = _remainingAlongRoute(here, dest);
     setState(() {
       _myPos = here;
-      if (pos.heading >= 0) _heading = pos.heading;
+      _origin = here; // line end stays glued to the user
+      if (pos.heading >= 0 && pos.speed > 0.5) _heading = pos.heading;
       _remainingM = remaining;
-      _remainingS = (_routeDistanceM > 0 && _routeDurationS > 0)
-          ? _routeDurationS * remaining / _routeDistanceM
-          : remaining / 1.388;
+      _remainingS = remaining / 1.25;
+      if (_routeFallback) {
+        _routePoints = [here, LatLng(dest.lat, dest.lng)];
+      } else if (_routePoints.length > 2) {
+        // Trim walked part; display starts at the user.
+        var nearest = 0;
+        var best = double.infinity;
+        for (var i = 0; i < _routePoints.length; i++) {
+          final d = haversineMeters(here.latitude, here.longitude,
+              _routePoints[i].latitude, _routePoints[i].longitude);
+          if (d < best) { best = d; nearest = i; }
+        }
+        _routePoints = [here, ..._routePoints.skip(nearest + 1)];
+        if (_routePoints.length < 2) {
+          _routePoints = [here, LatLng(dest.lat, dest.lng)];
+        }
+      }
     });
     try {
       _animatedMove(here, math.max(_controller.camera.zoom, 17.0),
@@ -5157,11 +5593,10 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
       _finishNavigation(arrived: true);
       return;
     }
-    // Walked well off the route: re-route, at most every 25 s.
-    if (!_routeFallback &&
-        _routePoints.length > 2 &&
+    // Off route (or fallback): re-route shortest, at most /12 s.
+    if (_routePoints.length > 2 &&
         DateTime.now().difference(_lastReroute) >
-            const Duration(seconds: 25)) {
+            const Duration(seconds: 12)) {
       var nearest = double.infinity;
       for (final pt in _routePoints) {
         nearest = math.min(
@@ -5169,7 +5604,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
             haversineMeters(here.latitude, here.longitude, pt.latitude,
                 pt.longitude));
       }
-      if (nearest > 75) {
+      if (nearest > 30 || _routeFallback) {
         _lastReroute = DateTime.now();
         _reroute(here, dest);
       }
@@ -5502,38 +5937,6 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
                         ),
                       ),
                     ),
-                  // Own department/landmark label layer on every
-                  // map type (satellite included), Google-style.
-                  if (_labels && _zoom >= 16.0)
-                    for (final (name, lat, lng) in kLandmarkLabels)
-                      Marker(
-                        point: LatLng(lat, lng),
-                        width: 170,
-                        height: 30,
-                        child: IgnorePointer(
-                          child: Center(
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 7, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: Colors.white.withOpacity(0.88),
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(
-                                    color: kGreen800.withOpacity(0.35)),
-                              ),
-                              child: Text(
-                                data.l.t(name),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: kGreen900),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
                   // Clear start marker (blue) while directions show.
                   if (_navigating && _origin != null)
                     Marker(
@@ -6090,6 +6493,92 @@ class _SeasonalityPainter extends CustomPainter {
   }
   @override bool shouldRepaint(covariant _SeasonalityPainter o)=>o.verifiable!=verifiable||o.research!=research||o.selected!=selected;
 }
+
+/// Combined annotation graph (fix list 7 item 11): every value of
+/// one chart (Sex / Flowers-Fruits / Leaves) as a different-coloured
+/// line in ONE graph, legend below like Seasonality.
+class _MultiSeriesPainter extends CustomPainter {
+  final List<(List<int>, Color)> series;
+  final List<String> months;
+  final int currentMonth;
+  final int? selected;
+  const _MultiSeriesPainter(
+      this.series, this.months, this.currentMonth, [this.selected]);
+  @override
+  void paint(Canvas canvas, Size size) {
+    var maxV = 1.0;
+    for (final (d, _) in series) {
+      for (final v in d) {
+        if (v > maxV) maxV = v.toDouble();
+      }
+    }
+    const left = 42.0, right = 8.0, top = 8.0, bottom = 24.0;
+    final w = size.width - left - right, h = size.height - top - bottom;
+    Offset pt(List<int> d, int i) => Offset(
+        left + w * i / 11, top + h * (1 - (i < d.length ? d[i] : 0) / maxV));
+    final grid = Paint()
+      ..color = Colors.black12
+      ..strokeWidth = 1;
+    final tp = TextPainter(textDirection: TextDirection.ltr);
+    for (var i = 0; i <= 4; i++) {
+      final y = top + h * i / 4;
+      canvas.drawLine(Offset(left, y), Offset(size.width - right, y), grid);
+      tp.text = TextSpan(
+          text: '${(maxV * (4 - i) / 4).round()}',
+          style: const TextStyle(
+              fontSize: 10, color: Colors.black87, fontWeight: FontWeight.w700));
+      tp.layout();
+      tp.paint(canvas, Offset(left - tp.width - 4, y - 5));
+    }
+    for (final (d, c) in series) {
+      if (d.isEmpty) continue;
+      final path = Path()..moveTo(pt(d, 0).dx, pt(d, 0).dy);
+      for (var i = 1; i < 12; i++) {
+        final a = pt(d, i - 1), b = pt(d, i);
+        path.cubicTo((a.dx + b.dx) / 2, a.dy, (a.dx + b.dx) / 2, b.dy, b.dx, b.dy);
+      }
+      final fill = Path.from(path)
+        ..lineTo(left + w, top + h)
+        ..lineTo(left, top + h)
+        ..close();
+      canvas.drawPath(fill, Paint()..color = c.withValues(alpha: .14));
+      canvas.drawPath(
+          path,
+          Paint()
+            ..color = c
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.4);
+      for (var i = 0; i < 12; i++) {
+        canvas.drawCircle(pt(d, i), 3, Paint()..color = c);
+      }
+    }
+    final cx = left + w * (currentMonth - 1) / 11;
+    canvas.drawLine(Offset(cx, top), Offset(cx, top + h),
+        Paint()..color = Colors.deepOrange..strokeWidth = 2);
+    if (selected != null) {
+      final sx = left + w * selected! / 11;
+      canvas.drawLine(Offset(sx, top), Offset(sx, top + h),
+          Paint()..color = kGreen700..strokeWidth = 2);
+      for (final (d, c) in series) {
+        canvas.drawCircle(pt(d, selected!), 5, Paint()..color = c);
+      }
+    }
+    for (var i = 0; i < 12; i++) {
+      tp.text = TextSpan(
+          text: months[i],
+          style: TextStyle(
+              fontSize: 10,
+              color: selected == i ? kGreen800 : Colors.black87,
+              fontWeight: FontWeight.w800));
+      tp.layout();
+      tp.paint(canvas, Offset(left + w * i / 11 - tp.width / 2, size.height - 16));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _MultiSeriesPainter o) =>
+      o.series != series || o.selected != selected;
+}
 class PlantPhotoStrip extends StatelessWidget {
   final AppData data;
   final Plant plant;
@@ -6507,7 +6996,7 @@ class _PlantDetailsPageState extends State<PlantDetailsPage> {
           _usesSection(p, s),
           if (p.threats.isNotEmpty) ...[
             const SizedBox(height: 12),
-            Text('${l.t('threats')}: ${p.threats}',
+            Text('${l.t('threats')}: ${l.t(p.threats)}',
                 style: TextStyle(color: Colors.red.shade700)),
           ],
           if (p.creditLabel.isNotEmpty) ...[
@@ -6527,6 +7016,43 @@ class _PlantDetailsPageState extends State<PlantDetailsPage> {
           const SizedBox(height: 10),
           _sourceGrid(context, s),
           const SizedBox(height: 22),
+          if (data.isAdmin) ...[
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                  backgroundColor: Colors.red.shade700),
+              onPressed: () async {
+                final yes = await showDialog<bool>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: Text(l.t('deletePlant')),
+                    content: Text(l.t('deletePlantConfirm')),
+                    actions: [
+                      TextButton(
+                          onPressed: () => Navigator.pop(ctx, false),
+                          child: Text(l.t('cancel'))),
+                      FilledButton(
+                          style: FilledButton.styleFrom(
+                              backgroundColor: Colors.red.shade700),
+                          onPressed: () => Navigator.pop(ctx, true),
+                          child: Text(l.t('delete'))),
+                    ],
+                  ),
+                );
+                if (yes != true || !context.mounted) return;
+                final ok = await data.repo.deletePlant(p);
+                if (!context.mounted) return;
+                snack(context,
+                    l.t(ok ? 'plantDeleted' : 'couldNotSave'));
+                if (ok) {
+                  await data.onRefresh();
+                  if (context.mounted) Navigator.of(context).pop();
+                }
+              },
+              icon: const Icon(Icons.delete_outline),
+              label: Text(l.t('deletePlant')),
+            ),
+            const SizedBox(height: 12),
+          ],
           if (!p.sample && !p.isRejected)
             OutlinedButton.icon(
               onPressed: () async {
@@ -6660,67 +7186,76 @@ class _PlantDetailsPageState extends State<PlantDetailsPage> {
                 style: const TextStyle(
                     fontWeight: FontWeight.w800, fontSize: 15)),
             const SizedBox(height: 4),
-            // Same interactive area graph as Seasonality for every
-            // annotation (Sex, Flowers and Fruits, Leaves, ...):
-            // tap/drag a point, tooltip follows with month + count.
-            for (final bar in chart.bars) ...[
-              const SizedBox(height: 12),
-              Row(children: [
-                Expanded(child: Text(l.t(bar.$1),
-                    style: const TextStyle(
-                        fontWeight: FontWeight.w700, color: kGreen800))),
-                Text('${bar.$2}',
-                    style: const TextStyle(fontWeight: FontWeight.w800)),
-              ]),
-              LayoutBuilder(builder: (context, cons) {
-                final series = chart.monthly[bar.$1] ??
-                    List<int>.filled(12, 0);
-                final selected = _statsPoint != null &&
-                        _statsPoint! ~/ 100 ==
-                            chart.bars.indexOf(bar)
-                    ? _statsPoint! % 100
-                    : null;
-                void pick(Offset pos) {
-                  final i = (((pos.dx - 42) / (cons.maxWidth - 50)) * 11)
-                      .round().clamp(0, 11);
-                  setState(() =>
-                      _statsPoint = chart.bars.indexOf(bar) * 100 + i);
-                }
-                return Column(children: [
-                  GestureDetector(
-                    onTapDown: (d) => pick(d.localPosition),
-                    onHorizontalDragUpdate: (d) => pick(d.localPosition),
-                    child: SizedBox(
-                      height: 150,
-                      child: CustomPaint(
-                        size: Size.infinite,
-                        painter: _SeasonalityPainter(series, series,
-                            monthNames, DateTime.now().month, selected),
-                      ),
+            // ONE graph, every value a different-coloured line,
+            // legend below saying which colour is which value.
+            LayoutBuilder(builder: (context, cons) {
+              const palette = [
+                Color(0xFF74AC00), Color(0xFFE56B9F), Color(0xFF2E7D9F),
+                Color(0xFFEF6C00), Color(0xFF8E5BB5), Colors.grey,
+              ];
+              final colored = <(String, int, List<int>, Color)>[
+                for (var i = 0; i < chart.bars.length; i++)
+                  (
+                    chart.bars[i].$1,
+                    chart.bars[i].$2,
+                    chart.monthly[chart.bars[i].$1] ??
+                        List<int>.filled(12, 0),
+                    palette[i % palette.length],
+                  )
+              ];
+              void pick(Offset pos) {
+                final i = (((pos.dx - 42) / (cons.maxWidth - 50)) * 11)
+                    .round().clamp(0, 11);
+                setState(() => _statsPoint = i);
+              }
+              return Column(children: [
+                GestureDetector(
+                  onTapDown: (d) => pick(d.localPosition),
+                  onHorizontalDragUpdate: (d) => pick(d.localPosition),
+                  child: SizedBox(
+                    height: 190,
+                    child: CustomPaint(
+                      size: Size.infinite,
+                      painter: _MultiSeriesPainter(
+                          [for (final c in colored) (c.$3, c.$4)],
+                          monthNames, DateTime.now().month, _statsPoint),
                     ),
                   ),
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 220),
-                    child: selected == null
-                        ? const SizedBox.shrink()
-                        : Container(
-                            key: ValueKey('${bar.$1}-$selected'),
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 7),
-                            decoration: BoxDecoration(
-                                color: kGreen100,
-                                borderRadius: BorderRadius.circular(10)),
-                            child: Text(
-                                '${l.t(bar.$1)} · ${monthNames[selected]}: '
-                                '${selected < series.length ? series[selected] : 0}',
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    color: kGreen800)),
-                          ),
+                ),
+                if (_statsPoint != null)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 7),
+                    decoration: BoxDecoration(
+                        color: kGreen100,
+                        borderRadius: BorderRadius.circular(10)),
+                    child: Text(
+                        '${monthNames[_statsPoint!]} · ' +
+                            colored
+                                .map((c) =>
+                                    '${l.t(c.$1)}: ${_statsPoint! < c.$3.length ? c.$3[_statsPoint!] : 0}')
+                                .join(' · '),
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w800, color: kGreen800)),
                   ),
-                ]);
-              }),
-            ],
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 16,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    for (final c in colored)
+                      Row(mainAxisSize: MainAxisSize.min, children: [
+                        Container(width: 16, height: 4, color: c.$4),
+                        const SizedBox(width: 5),
+                        Text('${l.t(c.$1)} (${c.$2})',
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w700, fontSize: 12.5)),
+                      ]),
+                  ],
+                ),
+              ]);
+            }),
           ],
       ],
     );
@@ -7753,6 +8288,43 @@ class _PickMapPage extends StatefulWidget {
 class _PickMapPageState extends State<_PickMapPage> {
   late LatLng _point = widget.initial;
   _MapType _type = _MapType.standard; bool _labels = true;
+  LatLng? _myPos;
+  double? _myAccuracy;
+  final _controller = MapController();
+  StreamSubscription<Position>? _posSub;
+  @override void initState() {
+    super.initState();
+    _loadMyPos();
+  }
+  @override void dispose() { _posSub?.cancel(); super.dispose(); }
+  Future<void> _loadMyPos() async {
+    try {
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.denied ||
+          perm == LocationPermission.deniedForever) return;
+      final last = await Geolocator.getLastKnownPosition();
+      if (last != null && mounted) {
+        setState(() {
+          _myPos = LatLng(last.latitude, last.longitude);
+          _myAccuracy = last.accuracy;
+        });
+      }
+      _posSub = Geolocator.getPositionStream(
+        locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.high, distanceFilter: 3),
+      ).listen((pos) {
+        if (mounted) {
+          setState(() {
+            _myPos = LatLng(pos.latitude, pos.longitude);
+            _myAccuracy = pos.accuracy;
+          });
+        }
+      }, onError: (_) {});
+    } catch (_) {}
+  }
   TileLayer get _base => switch (_type) {
     _MapType.satellite => TileLayer(urlTemplate: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', userAgentPackageName: 'com.tayhidofficial.campus_flora_explorer', maxNativeZoom: 18),
     _MapType.terrain => TileLayer(urlTemplate: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', subdomains: const ['a','b','c'], userAgentPackageName: 'com.tayhidofficial.campus_flora_explorer', maxNativeZoom: 17),
@@ -7761,10 +8333,14 @@ class _PickMapPageState extends State<_PickMapPage> {
   @override Widget build(BuildContext context) {
     final l = widget.data.l;
     return Scaffold(appBar: AppBar(title: Text(l.t('pickOnMap'))), body: Stack(children: [
-      FlutterMap(options: MapOptions(initialCenter: _point, initialZoom: 18,
+      FlutterMap(mapController: _controller, options: MapOptions(initialCenter: _point, initialZoom: 18,
         onPositionChanged: (camera, _) { if (camera.center != _point) setState(() => _point = camera.center); }),
         children: [_base,
           if (_labels && _type != _MapType.standard) TileLayer(urlTemplate: labelsTile, subdomains: const ['a','b','c','d'], userAgentPackageName: 'com.tayhidofficial.campus_flora_explorer', maxNativeZoom: 19),
+          if (_myPos != null && _myAccuracy != null && _myAccuracy! > 0)
+            CircleLayer(circles: [CircleMarker(point: _myPos!, radius: _myAccuracy!, useRadiusInMeter: true, color: Colors.blue.withValues(alpha: .15), borderColor: Colors.blue.withValues(alpha: .4), borderStrokeWidth: 1)]),
+          if (_myPos != null)
+            MarkerLayer(markers: [Marker(point: _myPos!, width: 26, height: 26, child: Container(decoration: BoxDecoration(color: Colors.blue, shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 3), boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 5)])))]),
         ]),
       // Fixed centre pin: drag/zoom the map under it.
       const IgnorePointer(child: Center(child: Padding(padding: EdgeInsets.only(bottom: 44),
@@ -7774,6 +8350,11 @@ class _PickMapPageState extends State<_PickMapPage> {
           Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(label: Text(l.t(key)), selected: _type == t, onSelected: (_) => setState(() => _type = t))),
         FilterChip(label: Text(l.t('labels')), selected: _labels, onSelected: (v) => setState(() => _labels = v)),
       ]))),
+      if (_myPos != null)
+        Positioned(right: 12, bottom: 150, child: FloatingActionButton.small(
+          heroTag: 'pickMyLoc', backgroundColor: Colors.white,
+          onPressed: () => _controller.move(_myPos!, 18),
+          child: const Icon(Icons.my_location, color: kGreen700))),
       Positioned(left: 12, right: 12, bottom: 18, child: Column(children: [
         Material(borderRadius: BorderRadius.circular(12), color: Colors.white, child: Padding(padding: const EdgeInsets.all(10),
           child: Text('${l.t('pickOnMap')}\n${_point.latitude.toStringAsFixed(5)}, ${_point.longitude.toStringAsFixed(5)}', textAlign: TextAlign.center))),
@@ -7826,6 +8407,8 @@ class _AddPlantPageState extends State<AddPlantPage> {
   List<Map<String, dynamic>> _photoSuggestions = [];
   bool _identifying = false;
   double _heightM = 0;
+  String _threatChoice = '';
+  int _autofillSeq = 0;
   Timer? _debounce;
 
   @override
@@ -7844,7 +8427,12 @@ class _AddPlantPageState extends State<AddPlantPage> {
       }
       _notes.text = e.notes;
       _localName.text = e.localName;
-      _threats.text = e.threats;
+      if (kThreats.contains(e.threats)) {
+        _threatChoice = e.threats;
+      } else if (e.threats.isNotEmpty) {
+        _threatChoice = 'Other';
+        _threats.text = e.threats;
+      }
       _condition = e.condition;
       _uncountable = e.quantityUncountable;
       if (e.quantity != null) _quantity.text = '${e.quantity}';
@@ -8046,7 +8634,6 @@ class _AddPlantPageState extends State<AddPlantPage> {
   /// Photo -> species suggestions via Edge Function (key server-side).
   /// Graceful empty result = manual search fallback.
   Future<void> _identifyFromPhoto(String path) async {
-    if (_speciesId != null) return;
     setState(() => _identifying = true);
     final results = await widget.data.repo
         .identifyPlantPhoto(await File(path).readAsBytes());
@@ -8061,46 +8648,61 @@ class _AddPlantPageState extends State<AddPlantPage> {
   }
 
   Future<void> _applySuggestion(String scientific, String family, {String english = ''}) async {
+    final seq = ++_autofillSeq;
+    // Clear EVERY autofill-owned field first: changing species must
+    // never leave the previous species' Bangla/local/habit/height.
+    setState(() {
+      _english.text = '';
+      _bangla.text = '';
+      _scientific.text = scientific;
+      _family.text = family;
+      _localName.text = '';
+      _habit = '';
+      _heightM = 0;
+      _suggestions = [];
+      _photoSuggestions = [];
+    });
     for (final sp in widget.data.species) {
       if (sp.scientificName.toLowerCase() == scientific.toLowerCase()) {
+        if (!mounted || seq != _autofillSeq) return;
         setState(() { _speciesId = sp.id; _newSpecies = false;
           _speciesSearch.text = '${sp.englishName} · ${sp.banglaName}';
           _english.text = sp.englishName; _bangla.text = sp.banglaName;
           _scientific.text = sp.scientificName; _family.text = sp.family; _habit = sp.habit;
-          _heightM = sp.habit == 'Tree' ? 8.0 : (sp.habit == 'Shrub' || sp.habit == 'Climber') ? 2.5 : 0.5;
-          _suggestions = []; _photoSuggestions = []; });
+          _heightM = sp.habit == 'Tree' ? 8.0 : (sp.habit == 'Shrub' || sp.habit == 'Climber') ? 2.5 : 0.5; });
         return;
       }
     }
-    setState(() { _speciesId = null; _newSpecies = true; _scientific.text = scientific;
-      if (family.isNotEmpty) _family.text = family;
+    setState(() { _speciesId = null; _newSpecies = true;
       if (english.isNotEmpty) _english.text = english;
-      _speciesSearch.text = scientific; _suggestions = []; _photoSuggestions = []; });
-    // Fill remaining fields from authentic APIs (editable afterwards).
-    final info = await PlantInfoService().fetchInfo(scientificName: scientific, englishName: english, banglaName: '', lang: 0);
-    if (!mounted || _scientific.text != scientific) return;
+      _speciesSearch.text = scientific; });
+    final info = await PlantInfoService().fetchAutofill(
+        scientificName: scientific, englishName: english);
+    if (!mounted || seq != _autofillSeq) return;
+    final banglaScript = RegExp(r'[\u0980-\u09FF]');
     setState(() {
-      if (_family.text.isEmpty && info.gbifFamily.isNotEmpty) _family.text = info.gbifFamily;
-      // iNaturalist English common name wins over a foreign
-      // Pl@ntNet common name (e.g. Spanish) in the English field.
-      if (info.englishName.isNotEmpty) {
-        _english.text = info.englishName;
-      } else if (_english.text.isEmpty) {
-        _english.text = info.inatCommonName;
-      }
-      final banglaScript = RegExp(r'[\u0980-\u09FF]');
-      if (info.banglaName.isNotEmpty &&
-          (_bangla.text.isEmpty || !banglaScript.hasMatch(_bangla.text))) {
-        _bangla.text = info.banglaName;
-      }
-      // Local name: Bangladeshi name only, otherwise stays blank.
-      if (info.localName.isNotEmpty &&
-          banglaScript.hasMatch(info.localName) &&
-          _localName.text.isEmpty) {
-        _localName.text = info.localName;
-      }
-      if (info.habit.isNotEmpty) _habit = info.habit;
-      if (info.heightM != null) _heightM = info.heightM! < 1.5 ? 0.5 : info.heightM! < 5 ? 2.5 : 8.0;
+      _family.text = info.gbifFamily.isNotEmpty ? info.gbifFamily : family;
+      _english.text = info.englishName.isNotEmpty
+          ? info.englishName
+          : (info.inatCommonName.isNotEmpty ? info.inatCommonName : english);
+      _bangla.text =
+          banglaScript.hasMatch(info.banglaName) ? info.banglaName : '';
+      _localName.text =
+          banglaScript.hasMatch(info.localName) ? info.localName : '';
+      _habit = info.habit;
+      _heightM = info.heightM == null
+          ? (_habit == 'Tree'
+              ? 8.0
+              : (_habit == 'Shrub' || _habit == 'Climber')
+                  ? 2.5
+                  : _habit.isEmpty
+                      ? 0
+                      : 0.5)
+          : info.heightM! < 1.5
+              ? 0.5
+              : info.heightM! < 5
+                  ? 2.5
+                  : 8.0;
     });
   }
 
@@ -8224,12 +8826,14 @@ class _AddPlantPageState extends State<AddPlantPage> {
       quantityUncountable: _uncountable,
       condition: _condition,
       localName: _localName.text.trim(),
-      threats: _threats.text.trim(),
+      threats: _threatChoice == 'Other' ? _threats.text.trim() : _threatChoice,
       photoPaths: editing?.photoPaths ?? const [],
       heightM: _heightM == 0 ? null : _heightM,
     );
     setState(() => _busy = true);
     bool ok;
+    var submitError = '';
+    var queued = false;
     if (editing != null) {
       ok = await data.repo
           .updatePlant(plant, species, photoFiles: _photoFiles);
@@ -8238,8 +8842,11 @@ class _AddPlantPageState extends State<AddPlantPage> {
         // the edit is saved and status stays for review buttons.
       }
     } else {
-      ok = await data.repo
-          .submitPlant(plant, species, photoFiles: _photoFiles);
+      final result = await data.repo
+          .submitPlantResult(plant, species, photoFiles: _photoFiles);
+      ok = result.ok;
+      queued = result.queued;
+      submitError = result.error;
       // Admin's own plant publishes immediately: move photos to
       // approved/ via the review path.
       if (ok && data.isAdmin && plant.isApproved) {
@@ -8267,7 +8874,13 @@ class _AddPlantPageState extends State<AddPlantPage> {
                 ? (plant.isApproved
                     ? data.l.t('publishedToMap')
                     : data.l.t('submittedPending'))
-                : data.l.t('offlineSavedSync'));
+                : queued
+                    ? data.l.t('offlineSavedSync')
+                    : submitError == 'profile_missing'
+                        ? data.l.t('profileMissingError')
+                        : data.l.t('submitFailed')
+                            .replaceAll('{error}', submitError));
+    if (editing == null && !ok && !queued) return;
     Navigator.of(context).pop();
   }
 
@@ -8433,7 +9046,8 @@ class _AddPlantPageState extends State<AddPlantPage> {
           TextField(
             controller: _speciesSearch,
             onChanged: (q) {
-              setState(() => _speciesId = null);
+              _autofillSeq++;
+              setState(() { _speciesId = null; _newSpecies = false; });
               _gbifLookup(q);
             },
             decoration: _dec('${data.l.t('searchSpecies')} *',
@@ -8619,6 +9233,7 @@ class _AddPlantPageState extends State<AddPlantPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
+                flex: 2,
                 child: TextField(
                   controller: _quantity,
                   enabled: !_uncountable,
@@ -8629,9 +9244,14 @@ class _AddPlantPageState extends State<AddPlantPage> {
               ),
               const SizedBox(width: 10),
               Expanded(
+                flex: 3,
                 child: CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text(data.l.t('manyUncountable')),
+                  title: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(data.l.t('manyUncountable'),
+                          maxLines: 1, softWrap: false)),
                   value: _uncountable,
                   onChanged: (v) =>
                       setState(() => _uncountable = v ?? false),
@@ -8655,12 +9275,25 @@ class _AddPlantPageState extends State<AddPlantPage> {
               decoration: _dec(data.l.t('localNameOptional'),
                   hint: data.l.t('localNameHint'))),
           const SizedBox(height: 12),
-          TextField(
-            controller: _threats,
-            maxLines: 2,
-            decoration: _dec(data.l.t('threatsOptional'),
-                hint: data.l.t('threatsHint')),
+          DropdownButtonFormField<String>(
+            value: _threatChoice,
+            decoration: _dec(data.l.t('threatsOptional')),
+            items: ['', ...kThreats]
+                .map((h) => DropdownMenuItem(
+                    value: h,
+                    child: Text(h.isEmpty ? data.l.t('select') : data.l.t(h))))
+                .toList(),
+            onChanged: (v) => setState(() => _threatChoice = v ?? ''),
           ),
+          if (_threatChoice == 'Other') ...[
+            const SizedBox(height: 12),
+            TextField(
+              controller: _threats,
+              maxLines: 2,
+              decoration: _dec(data.l.t('threatsManual'),
+                  hint: data.l.t('threatsHint')),
+            ),
+          ],
           const SizedBox(height: 12),
           TextField(
             controller: _notes,
@@ -8736,7 +9369,7 @@ class ContributionsPage extends StatelessWidget {
         actions: [
           LangToggle(lang: data.lang, onChanged: data.onLangChange),
           IconButton(
-              icon: const Icon(Icons.refresh), onPressed: data.onRefresh),
+              icon: const Icon(Icons.refresh), onPressed: _load),
         ],
       ),
       body: !data.isSignedIn
@@ -8932,19 +9565,49 @@ class ContributionsPage extends StatelessWidget {
   }
 }
 
-class AdminPage extends StatelessWidget {
+class AdminPage extends StatefulWidget {
   final AppData data;
   const AdminPage({super.key, required this.data});
+  @override
+  State<AdminPage> createState() => _AdminPageState();
+}
+
+class _AdminPageState extends State<AdminPage> {
+  late List<Plant> _plants = widget.data.adminPlants;
+  late List<PlantReport> _reports = widget.data.adminReports;
+  String _error = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  /// Own live fetch: a pushed route holding a snapshot AppData
+  /// would otherwise show a stale empty approval list forever.
+  Future<void> _load() async {
+    try {
+      final plants = await widget.data.repo.fetchAdminQueue();
+      final reports = await widget.data.repo.fetchAdminReports();
+      if (mounted) {
+        setState(() { _plants = plants; _reports = reports; _error = ''; });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    }
+    await widget.data.onRefresh();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final pending = data.adminPlants
+    final data = widget.data;
+    final pending = _plants
         .where((p) => p.isPending || p.isNeedAttention)
         .toList();
-    final others = data.adminPlants
+    final others = _plants
         .where((p) => !(p.isPending || p.isNeedAttention))
         .toList();
-    final reports = data.adminReports
+    final reports = _reports
         .where((r) =>
             r.status == PlantStatus.pending ||
             r.status == PlantStatus.needAttention)
@@ -8954,15 +9617,21 @@ class AdminPage extends StatelessWidget {
         title: Text(data.l.t('pendingApprovals')),
         actions: [
           IconButton(
-              icon: const Icon(Icons.refresh), onPressed: data.onRefresh),
+              icon: const Icon(Icons.refresh), onPressed: _load),
         ],
       ),
       body: RefreshIndicator(
-        onRefresh: data.onRefresh,
+        onRefresh: _load,
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
             Text(data.l.t('adminIntro')),
+            if (_error.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(_error,
+                    style: TextStyle(color: Colors.red.shade700)),
+              ),
             const SizedBox(height: 14),
             if (pending.isEmpty && reports.isEmpty)
               Card(
@@ -9407,6 +10076,29 @@ class _NotificationSettingsRowsState
   }
 }
 
+/// Notifications preference page (fix list 7 item 13): the toggles
+/// live inside their own page, opened from Preferences.
+class NotificationSettingsPage extends StatelessWidget {
+  final AppData data;
+  const NotificationSettingsPage({super.key, required this.data});
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(data.l.t('notificationSettings'))),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Card(
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18)),
+            child: NotificationSettingsRows(data: data),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class MorePage extends StatelessWidget {
   final AppData data;
   const MorePage({super.key, required this.data});
@@ -9599,7 +10291,17 @@ class MorePage extends StatelessWidget {
                 onSelectionChanged: (v) => data.onLangChange(v.first),
               ),
             ),
-            NotificationSettingsRows(data: data),
+            _row(
+              icon: Icons.notifications_outlined,
+              title: l.t('notificationSettings'),
+              subtitle: l.t('notificationSettingsSub'),
+              divider: false,
+              onTap: () => Navigator.of(context).push(_SmoothRoute(
+                  builder: (_) => NotificationSettingsPage(data: data))),
+            ),
+          ]),
+          _sectionLabel(l.t('dataSection')),
+          _group([
             _row(
               icon: Icons.refresh,
               title: l.t('refresh'),
@@ -9608,6 +10310,28 @@ class MorePage extends StatelessWidget {
                       '{count}', '${data.queuedCount}')
                   : l.t('refreshSub'),
               onTap: () async {
+                // Manual refresh once per 12 hours; live data
+                // already updates in real time (item 14).
+                final prefs = await SharedPreferences.getInstance();
+                final last = prefs.getInt('manual_refresh_at') ?? 0;
+                final next = last +
+                    const Duration(hours: 12).inMilliseconds;
+                final now = DateTime.now().millisecondsSinceEpoch;
+                if (now < next) {
+                  if (context.mounted) {
+                    final left = Duration(milliseconds: next - now);
+                    snack(
+                        context,
+                        l
+                            .t('refreshWait')
+                            .replaceAll(
+                                '{hours}',
+                                '${left.inHours}h '
+                                '${left.inMinutes.remainder(60)}m'));
+                  }
+                  return;
+                }
+                await prefs.setInt('manual_refresh_at', now);
                 await data.onRefresh();
                 if (context.mounted) snack(context, l.t('refreshed'));
               },
@@ -9643,9 +10367,13 @@ class MorePage extends StatelessWidget {
                 subtitle: l.t('backupNowSub'),
                 divider: false,
                 onTap: () async {
-                  final ok = await data.repo.runBackupNow();
+                  final result = await data.repo.runBackupNowResult();
                   if (context.mounted) {
-                    snack(context, l.t(ok ? 'backupDone' : 'backupFailed'));
+                    snack(
+                        context,
+                        result.ok
+                            ? l.t('backupDone')
+                            : '${l.t('backupFailed')}: ${result.detail}');
                   }
                 },
               ),

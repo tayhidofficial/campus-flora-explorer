@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
-const _timeout = Duration(seconds: 8);
 
 /// One GBIF species suggestion while typing in Add Plant.
 class SpeciesSuggestion {
@@ -134,7 +133,7 @@ class PlantInfo {
 /// (Bangla/English description), iNaturalist (photo + common name),
 /// POWO (link; API access is limited). Results cached on-device.
 class PlantInfoService {
-  static const _timeout = Duration(seconds: 8);
+  static const _timeout = Duration(seconds: 6);
 
   Future<List<SpeciesSuggestion>> gbifSuggest(String query) async {
     final q = query.trim();
@@ -492,6 +491,151 @@ class PlantInfoService {
     if (!info.isEmpty) {
       await prefs.setString(key, jsonEncode(info.toJson()));
     }
+    return info;
+  }
+
+
+  /// Fast autofill-only fetch for Add Plant (fix list 7 item 4):
+  /// GBIF, iNaturalist (en+bn), Wikidata and English Wikipedia run
+  /// IN PARALLEL with a short timeout, instead of the sequential
+  /// full-details chain. Cached like fetchInfo.
+  Future<PlantInfo> fetchAutofill({
+    required String scientificName,
+    String englishName = '',
+  }) async {
+    final sci = scientificName.trim();
+    if (sci.isEmpty) return const PlantInfo();
+    final key =
+        'plant_autofill_v1_${sci.toLowerCase().replaceAll(' ', '_')}';
+    final prefs = await SharedPreferences.getInstance();
+    final cached = prefs.getString(key);
+    if (cached != null) {
+      try {
+        return PlantInfo.fromJson(
+            Map<String, dynamic>.from(jsonDecode(cached) as Map));
+      } catch (_) {}
+    }
+    const t = Duration(seconds: 6);
+    Future<dynamic> getJson(Uri uri) async {
+      try {
+        final r = await http.get(uri).timeout(t);
+        return r.statusCode == 200 ? jsonDecode(r.body) : null;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    final results = await Future.wait([
+      getJson(Uri.https('api.gbif.org', '/v1/species/match', {'name': sci})),
+      getJson(Uri.https('api.inaturalist.org', '/v1/taxa/autocomplete',
+          {'q': sci, 'per_page': '5', 'locale': 'en'})),
+      getJson(Uri.https('api.inaturalist.org', '/v1/taxa/autocomplete',
+          {'q': sci, 'per_page': '5', 'locale': 'bn'})),
+      getJson(Uri.https('www.wikidata.org', '/w/api.php', {
+        'action': 'wbsearchentities', 'search': sci,
+        'language': 'en', 'format': 'json', 'limit': '1'
+      })),
+      getJson(Uri.https('en.wikipedia.org', '/w/api.php', {
+        'action': 'query', 'prop': 'extracts', 'explaintext': '1',
+        'redirects': '1', 'titles': sci, 'format': 'json', 'exintro': '1'
+      })),
+    ]);
+    bool isBangla(String v) => RegExp(r'[\u0980-\u09FF]').hasMatch(v);
+    var family = '', english = englishName, bangla = '', local = '';
+    double? height;
+    final gbif = results[0];
+    if (gbif is Map) family = (gbif['family'] ?? '').toString();
+    String inatName(dynamic body) {
+      final list = body is Map ? (body['results'] as List?) ?? const [] : const [];
+      for (final e in list) {
+        final r = Map<String, dynamic>.from(e as Map);
+        if ((r['name'] ?? '').toString().toLowerCase() == sci.toLowerCase()) {
+          return (r['preferred_common_name'] ?? '').toString();
+        }
+      }
+      return '';
+    }
+    final enName = inatName(results[1]);
+    if (enName.isNotEmpty && !isBangla(enName)) english = enName;
+    final bnName = inatName(results[2]);
+    if (isBangla(bnName)) bangla = bnName;
+    // Wikidata entity (labels/aliases/height) — one follow-up call.
+    final wd = results[3];
+    final hits = wd is Map ? (wd['search'] as List?) ?? const [] : const [];
+    if (hits.isNotEmpty) {
+      final qid = (hits.first as Map)['id'].toString();
+      final entBody = await getJson(Uri.https('www.wikidata.org', '/w/api.php', {
+        'action': 'wbgetentities', 'ids': qid,
+        'props': 'labels|aliases|claims', 'languages': 'bn|en',
+        'format': 'json'
+      }));
+      final ent = entBody is Map
+          ? ((entBody['entities'] as Map?)?[qid] as Map?) ?? const {}
+          : const {};
+      final labels = (ent['labels'] as Map?) ?? const {};
+      final bnLabel = ((labels['bn'] as Map?)?['value'] ?? '').toString();
+      if (bangla.isEmpty && isBangla(bnLabel)) bangla = bnLabel;
+      if (english.isEmpty) {
+        english = ((labels['en'] as Map?)?['value'] ?? '').toString();
+      }
+      final aliases = (ent['aliases'] as Map?) ?? const {};
+      for (final a in (aliases['bn'] as List?) ?? const []) {
+        final v = ((a as Map)['value'] ?? '').toString();
+        if (isBangla(v) && v != bangla) { local = v; break; }
+      }
+      final claims = (ent['claims'] as Map?) ?? const {};
+      final heights = (claims['P2048'] as List?) ?? const [];
+      if (heights.isNotEmpty) {
+        final amount = (((heights.first as Map)['mainsnak'] as Map?)
+            ?['datavalue'] as Map?)?['value']?['amount'];
+        height = double.tryParse(amount.toString().replaceAll('+', ''));
+      }
+    }
+    var habitText = '';
+    final wiki = results[4];
+    if (wiki is Map) {
+      final pages = ((wiki['query'] as Map?)?['pages'] as Map?) ?? const {};
+      for (final page in pages.values) {
+        if (page is Map) {
+          habitText += ' ${(page['extract'] ?? '').toString().toLowerCase()}';
+        }
+      }
+    }
+    var habit = '';
+    final fam = family.toLowerCase();
+    if (fam == 'poaceae' || fam == 'cyperaceae' ||
+        RegExp(r'\b(grass|grasses)\b').hasMatch(habitText)) {
+      habit = 'Grass';
+    } else if (RegExp(r'\b(climber|climbing|vine|liana|creeping|trailing)\b')
+        .hasMatch(habitText)) {
+      habit = habitText.contains('herbaceous') ? 'Herb' : 'Climber';
+    } else if (RegExp(r'\b(shrub|shrubs|bush)\b').hasMatch(habitText)) {
+      habit = 'Shrub';
+    } else if (RegExp(r'\b(herb|herbaceous)\b').hasMatch(habitText)) {
+      habit = 'Herb';
+    } else if (fam == 'arecaceae' ||
+        RegExp(r'\b(tree|trees)\b').hasMatch(habitText)) {
+      habit = 'Tree';
+    }
+    if (height == null) {
+      final m = RegExp(
+              r'(?:grow|grows|height of|reach|reaches|tall)[^.]{0,50}?(\d+(?:\.\d+)?)\s*(?:m|metres|meters)\b')
+          .firstMatch(habitText);
+      if (m != null) height = double.tryParse(m.group(1)!);
+    }
+    if (habit.isEmpty && height != null) {
+      habit = height > 5 ? 'Tree' : height >= 1.5 ? 'Shrub' : 'Herb';
+    }
+    final info = PlantInfo(
+      gbifFamily: family,
+      englishName: english,
+      inatCommonName: enName,
+      banglaName: isBangla(bangla) ? bangla : '',
+      localName: isBangla(local) ? local : '',
+      habit: habit,
+      heightM: height,
+    );
+    await prefs.setString(key, jsonEncode(info.toJson()));
     return info;
   }
 
