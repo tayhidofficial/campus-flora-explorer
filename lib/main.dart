@@ -362,6 +362,10 @@ class L {
     'resendCode': ['Resend code', 'আবার কোড পাঠান'],
     'alreadyAccount': ['Already have an account? Login', 'আগে থেকেই অ্যাকাউন্ট আছে? লগইন করুন'],
     'newHere': ['New here? Create account', 'নতুন এসেছেন? অ্যাকাউন্ট তৈরি করুন'],
+    'signInGoogle': ['Sign in with Google', 'Google দিয়ে সাইন ইন করুন'],
+    'orDivider': ['or', 'অথবা'],
+    'googleFailed': ['Google sign-in could not start. Try email code instead.', 'Google সাইন ইন শুরু করা যায়নি। ইমেইল কোড ব্যবহার করুন।'],
+    'completeProfileIntro': ['Welcome! Complete your profile to add plants and track contributions.', 'স্বাগতম! গাছ যোগ করতে ও অবদান দেখতে প্রোফাইল সম্পূর্ণ করুন।'],
     'browseOnlySignup': ['browse only, signup needed to add plants', 'শুধু দেখতে পারবেন, গাছ যোগ করতে সাইন আপ লাগবে'],
     'loginToSeeProfile': ['Login to see your profile', 'প্রোফাইল দেখতে লগইন করুন'],
     'completeProfile': ['Complete profile', 'প্রোফাইল সম্পূর্ণ করুন'],
@@ -2231,6 +2235,42 @@ class ProfileFormState extends State<ProfileForm> {
   }
 }
 
+/// Multicolour Google "G" drawn with paths (no asset needed).
+class _GoogleGIcon extends StatelessWidget {
+  const _GoogleGIcon();
+  @override
+  Widget build(BuildContext context) =>
+      const SizedBox(width: 20, height: 20, child: CustomPaint(painter: _GoogleGPainter()));
+}
+
+class _GoogleGPainter extends CustomPainter {
+  const _GoogleGPainter();
+  @override
+  void paint(Canvas canvas, Size size) {
+    final r = size.width / 2;
+    final rect = Rect.fromCircle(center: Offset(r, r), radius: r - 1.5);
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = size.width * 0.22;
+    // Arc segments in Google colours (red top, yellow left,
+    // green bottom, blue right) + the blue crossbar.
+    paint.color = const Color(0xFFEA4335);
+    canvas.drawArc(rect, -1.25, 1.7, false, paint);
+    paint.color = const Color(0xFFFBBC05);
+    canvas.drawArc(rect, 2.25, 1.55, false, paint);
+    paint.color = const Color(0xFF34A853);
+    canvas.drawArc(rect, 0.65, 1.6, false, paint);
+    paint.color = const Color(0xFF4285F4);
+    canvas.drawArc(rect, -0.35, 1.0, false, paint);
+    final bar = Paint()..color = const Color(0xFF4285F4);
+    canvas.drawRect(
+        Rect.fromLTWH(r, r - size.width * 0.11, r, size.width * 0.22), bar);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
 /// Signup (profile -> email code) and login (email code by
 /// default, password as a generic alternative). Skip = browse only;
 /// adding/reporting requires an account.
@@ -2248,14 +2288,34 @@ class _AuthPageState extends State<AuthPage> {
   final _code = TextEditingController();
   final _password = TextEditingController();
   final _loginEmail = TextEditingController();
-  bool _signupMode = true;
+  // First entry is Login; Sign up opens the signup form.
+  bool _signupMode = false;
   bool _codeSent = false;
   bool _usePassword = false;
   bool _busy = false;
   String _pendingEmail = '';
+  // Google OAuth: waiting for the deep-link session return, then
+  // profile completion when the Google account has no profile yet.
+  bool _googlePending = false;
+  bool _completeProfile = false;
+  StreamSubscription<AuthState>? _authSub;
+
+  @override
+  void initState() {
+    super.initState();
+    _authSub = widget.data.repo.authStateChanges.listen((state) {
+      if (!_googlePending) return;
+      if (state.event == AuthChangeEvent.signedIn &&
+          state.session?.user != null) {
+        _googlePending = false;
+        _afterGoogleLogin();
+      }
+    });
+  }
 
   @override
   void dispose() {
+    _authSub?.cancel();
     _code.dispose();
     _password.dispose();
     _loginEmail.dispose();
@@ -2325,6 +2385,56 @@ class _AuthPageState extends State<AuthPage> {
     if (Navigator.of(context).canPop()) Navigator.of(context).pop();
   }
 
+  Future<void> _googleLogin() async {
+    setState(() {
+      _busy = true;
+      _googlePending = true;
+    });
+    final ok = await widget.data.repo.signInWithGoogle();
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (!ok) {
+      _googlePending = false;
+      snack(context, widget.data.l.t('googleFailed'));
+    }
+    // On success the browser is open; the session returns via the
+    // campusflora://login-callback deep link -> authStateChanges.
+  }
+
+  Future<void> _afterGoogleLogin() async {
+    await widget.data.repo.refreshAdminStatus();
+    final profile = await widget.data.repo.fetchProfile();
+    if (!mounted) return;
+    if (profile != null) {
+      widget.onDone();
+      if (Navigator.of(context).canPop()) Navigator.of(context).pop();
+    } else {
+      setState(() => _completeProfile = true);
+    }
+  }
+
+  Future<void> _saveCompletedProfile() async {
+    final err = _formKey.currentState?.validate(checkEmail: false);
+    if (err != null) {
+      snack(context, err);
+      return;
+    }
+    final uid = widget.data.repo.currentUserId;
+    final email = widget.data.repo.currentEmail ?? '';
+    if (uid == null) return;
+    setState(() => _busy = true);
+    final ok = await widget.data.repo
+        .saveProfile(_formKey.currentState!.buildProfile(uid, email));
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (ok) {
+      widget.onDone();
+      if (Navigator.of(context).canPop()) Navigator.of(context).pop();
+    } else {
+      snack(context, widget.data.l.t('couldNotSave'));
+    }
+  }
+
   Future<void> _passwordLogin() async {
     if (_loginEmail.text.trim().isEmpty || _password.text.isEmpty) {
       snack(context, widget.data.l.t('enterEmailPassword'));
@@ -2349,7 +2459,17 @@ class _AuthPageState extends State<AuthPage> {
     final l = widget.data.l;
     return Scaffold(
       appBar: AppBar(
-        title: Text(_signupMode ? l.t('signup') : l.t('login')),
+        leading: (_signupMode && !_completeProfile)
+            ? IconButton(
+                icon: const Icon(Icons.arrow_back),
+                tooltip: l.t('login'),
+                onPressed: () => setState(() {
+                  _signupMode = false;
+                  _codeSent = false;
+                }),
+              )
+            : null,
+        title: Text(_completeProfile ? l.t('completeProfile') : _signupMode ? l.t('signup') : l.t('login')),
         actions: [
           LangToggle(
               lang: widget.data.lang,
@@ -2368,12 +2488,37 @@ class _AuthPageState extends State<AuthPage> {
           ),
           const SizedBox(height: 12),
           Text(
-            _signupMode ? l.t('signupIntro') : l.t('loginIntro'),
+            _completeProfile ? l.t('completeProfileIntro') : _signupMode ? l.t('signupIntro') : l.t('loginIntro'),
             textAlign: TextAlign.center,
             style: const TextStyle(color: Colors.black54),
           ),
           const SizedBox(height: 18),
-          if (!_codeSent) ...[
+          if (_completeProfile) ...[
+            ProfileForm(
+              key: _formKey,
+              lang: widget.data.lang,
+              species: widget.data.species,
+              email: widget.data.repo.currentEmail ?? '',
+              emailLocked: true,
+              initial: UserProfile(
+                id: widget.data.repo.currentUserId ?? '',
+                email: widget.data.repo.currentEmail ?? '',
+                fullName: widget.data.repo.currentUserName,
+                role: '',
+              ),
+            ),
+            const SizedBox(height: 18),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                style: FilledButton.styleFrom(
+                    backgroundColor: kGreen700,
+                    padding: const EdgeInsets.symmetric(vertical: 15)),
+                onPressed: _busy ? null : _saveCompletedProfile,
+                child: Text(_busy ? l.t('pleaseWait') : l.t('saveProfile')),
+              ),
+            ),
+          ] else if (!_codeSent) ...[
             if (_signupMode)
               ProfileForm(key: _formKey, lang: widget.data.lang, species: widget.data.species)
             else ...[
@@ -2426,6 +2571,32 @@ class _AuthPageState extends State<AuthPage> {
                         : l.t('sendEmailCode'))),
               ),
             ),
+            if (!_signupMode) ...[
+              const SizedBox(height: 14),
+              Row(children: [
+                const Expanded(child: Divider()),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Text(l.t('orDivider'),
+                      style: const TextStyle(color: Colors.black54)),
+                ),
+                const Expanded(child: Divider()),
+              ]),
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.black87,
+                      side: const BorderSide(color: Colors.black26),
+                      padding: const EdgeInsets.symmetric(vertical: 14)),
+                  onPressed: _busy ? null : _googleLogin,
+                  icon: const _GoogleGIcon(),
+                  label: Text(l.t('signInGoogle'),
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                ),
+              ),
+            ],
           ] else ...[
             Text(
                 l.t('codeSentToAccountEmail'),
@@ -2457,16 +2628,32 @@ class _AuthPageState extends State<AuthPage> {
               child: Text(l.t('resendCode')),
             ),
           ],
-          const SizedBox(height: 8),
-          TextButton(
-            onPressed: () => setState(() {
-              _signupMode = !_signupMode;
-              _codeSent = false;
-            }),
-            child: Text(
-                _signupMode ? l.t('alreadyAccount') : l.t('newHere')),
-          ),
-          if (widget.onSkip != null)
+          const SizedBox(height: 12),
+          if (!_signupMode && !_completeProfile)
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                    foregroundColor: kGreen700,
+                    side: const BorderSide(color: kGreen700),
+                    padding: const EdgeInsets.symmetric(vertical: 14)),
+                onPressed: () => setState(() {
+                  _signupMode = true;
+                  _codeSent = false;
+                }),
+                icon: const Icon(Icons.person_add_alt_1_outlined),
+                label: Text(l.t('newHere')),
+              ),
+            )
+          else if (!_completeProfile)
+            TextButton(
+              onPressed: () => setState(() {
+                _signupMode = false;
+                _codeSent = false;
+              }),
+              child: Text(l.t('alreadyAccount')),
+            ),
+          if (widget.onSkip != null && !_completeProfile)
             TextButton(
               onPressed: widget.onSkip,
               child:

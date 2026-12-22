@@ -338,6 +338,33 @@ class PlantRepository {
   String? get currentEmail => _db.auth.currentUser?.email;
   bool get isSignedIn => _db.auth.currentUser != null;
 
+  /// Display name from the auth provider (e.g. Google), if any.
+  String get currentUserName {
+    final meta = _db.auth.currentUser?.userMetadata ?? const {};
+    return (meta['full_name'] ?? meta['name'] ?? '').toString().trim();
+  }
+
+  /// Auth session changes (used to catch the OAuth deep-link return).
+  Stream<AuthState> get authStateChanges => _db.auth.onAuthStateChange;
+
+  /// Sign in with Google via Supabase OAuth. Opens the browser;
+  /// the session returns through the campusflora://login-callback
+  /// deep link (AndroidManifest intent filter in setup.sh) and
+  /// arrives on [authStateChanges]. Requires the Google provider
+  /// enabled in Supabase Auth with a Google OAuth client, and
+  /// campusflora://login-callback in the Supabase redirect URLs.
+  Future<bool> signInWithGoogle() async {
+    try {
+      _clearAdminCache();
+      return await _db.auth.signInWithOAuth(
+        OAuthProvider.google,
+        redirectTo: 'campusflora://login-callback',
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
   bool _adminCached = false;
   String? _adminCheckedUid;
 
