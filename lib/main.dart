@@ -12,7 +12,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_cropper/image_cropper.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:latlong2/latlong.dart';
+import 'package:latlong2/latlong.dart' hide Path;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -6440,11 +6440,11 @@ class _AddPlantPageState extends State<AddPlantPage> {
         uiSettings: [
           AndroidUiSettings(toolbarTitle: widget.data.l.t('cropPhoto'), toolbarColor: kGreen800,
             toolbarWidgetColor: Colors.white, activeControlsWidgetColor: kGreen700,
-            initAspectRatio: CropAspectRatioPreset.ratio3x4,
-            aspectRatioPresets: const [CropAspectRatioPreset.square, CropAspectRatioPreset.ratio3x4],
+            initAspectRatio: CropAspectRatioPreset.ratio4x3,
+            aspectRatioPresets: const [CropAspectRatioPreset.square, CropAspectRatioPreset.ratio4x3],
             lockAspectRatio: false),
           IOSUiSettings(title: widget.data.l.t('cropPhoto'), aspectRatioLockEnabled: false,
-            aspectRatioPresets: const [CropAspectRatioPreset.square, CropAspectRatioPreset.ratio3x4]),
+            aspectRatioPresets: const [CropAspectRatioPreset.square, CropAspectRatioPreset.ratio4x3]),
         ],
       );
       if (cropped != null) {
