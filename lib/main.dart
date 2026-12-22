@@ -12,7 +12,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_cropper/image_cropper.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:latlong2/latlong.dart';
+import 'package:latlong2/latlong.dart' hide Path;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -4025,6 +4025,7 @@ class _HomePageState extends State<HomePage> {
   StreamSubscription<Position>? _posSub;
   Set<String>? _floweringSpeciesIds; // iNaturalist current month
 
+  AppData get data => widget.data;
   @override
   void initState() {
     super.initState();
