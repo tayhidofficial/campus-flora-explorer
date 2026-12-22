@@ -12,7 +12,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_cropper/image_cropper.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:latlong2/latlong.dart' hide Path;
+import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -378,6 +378,11 @@ class L {
     'sampleSeedComing': ['Sample seed data — field data coming', 'নমুনা ডেটা — মাঠের ডেটা আসছে'],
     'exploreGreenCampus': ['Explore your green campus', 'আপনার সবুজ ক্যাম্পাস ঘুরে দেখুন'],
     'mapSearchNavigate': ['Map, search and navigate to every plant', 'প্রতিটি গাছ মানচিত্রে খুঁজুন ও পৌঁছান'],
+    'weatherTemp': ['Temperature', 'তাপমাত্রা'],
+    'weatherWind': ['Wind speed', 'বাতাসের গতি'],
+    'weatherHumidity': ['Humidity', 'আর্দ্রতা'],
+    'weatherMagnetic': ['Geomagnetic Kp', 'ভূচৌম্বক Kp'],
+    'weatherUv': ['UV index', 'UV সূচক'],
     'waitingToSync': ['{count} waiting to sync', '{count}টি সিঙ্কের অপেক্ষায়'],
     'locationPermissionNeeded': ['Location permission needed', 'অবস্থানের অনুমতি প্রয়োজন'],
     'couldNotGetGps': ['Could not get GPS location', 'GPS অবস্থান পাওয়া যায়নি'],
@@ -3820,6 +3825,141 @@ class _MainShellState extends State<MainShell> {
   }
 }
 
+
+/// One-line campus weather in the hero (replaces the subtitle):
+/// temperature, wind, humidity, geomagnetic Kp and UV with icons.
+/// Free keyless APIs: Open-Meteo (campus coords) + NOAA SWPC Kp.
+/// Cached 30 min in SharedPreferences; stale cache shows offline.
+class HeroWeatherLine extends StatefulWidget {
+  final L l;
+  const HeroWeatherLine({super.key, required this.l});
+  @override
+  State<HeroWeatherLine> createState() => _HeroWeatherLineState();
+}
+
+class _HeroWeatherLineState extends State<HeroWeatherLine> {
+  Map<String, num>? _w;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final prefs = await SharedPreferences.getInstance();
+    final cached = prefs.getString('hero_weather_json');
+    final at = prefs.getInt('hero_weather_at') ?? 0;
+    if (cached != null) {
+      try {
+        final m = (jsonDecode(cached) as Map).cast<String, dynamic>();
+        if (mounted) {
+          setState(() => _w = m.map((k, v) => MapEntry(k, v as num)));
+        }
+      } catch (_) {}
+      if (DateTime.now().millisecondsSinceEpoch - at <
+          const Duration(minutes: 30).inMilliseconds) {
+        return;
+      }
+    }
+    try {
+      final results = await Future.wait([
+        http
+            .get(Uri.parse(
+                'https://api.open-meteo.com/v1/forecast?latitude=$campusLat'
+                '&longitude=$campusLng&current=temperature_2m,'
+                'relative_humidity_2m,wind_speed_10m'
+                '&hourly=uv_index&forecast_days=1&timezone=Asia%2FDhaka'))
+            .timeout(const Duration(seconds: 10)),
+        http
+            .get(Uri.parse(
+                'https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json'))
+            .timeout(const Duration(seconds: 10)),
+      ]);
+      final out = <String, num>{...?_w};
+      if (results[0].statusCode == 200) {
+        final j = jsonDecode(results[0].body) as Map<String, dynamic>;
+        final cur = (j['current'] as Map?) ?? const {};
+        if (cur['temperature_2m'] is num) {
+          out['temp'] = cur['temperature_2m'] as num;
+        }
+        if (cur['wind_speed_10m'] is num) {
+          out['wind'] = cur['wind_speed_10m'] as num;
+        }
+        if (cur['relative_humidity_2m'] is num) {
+          out['humidity'] = cur['relative_humidity_2m'] as num;
+        }
+        final hourly = (j['hourly'] as Map?) ?? const {};
+        final times = (hourly['time'] as List?) ?? const [];
+        final uvs = (hourly['uv_index'] as List?) ?? const [];
+        final hour = DateTime.now().hour;
+        for (var i = 0; i < times.length && i < uvs.length; i++) {
+          if ('${times[i]}'.endsWith(
+                  'T${hour.toString().padLeft(2, '0')}:00') &&
+              uvs[i] is num) {
+            out['uv'] = uvs[i] as num;
+            break;
+          }
+        }
+      }
+      if (results[1].statusCode == 200) {
+        final list = jsonDecode(results[1].body) as List;
+        if (list.isNotEmpty && (list.last as Map)['Kp'] is num) {
+          out['kp'] = (list.last as Map)['Kp'] as num;
+        }
+      }
+      if (out.isNotEmpty) {
+        await prefs.setString('hero_weather_json', jsonEncode(out));
+        await prefs.setInt(
+            'hero_weather_at', DateTime.now().millisecondsSinceEpoch);
+        if (mounted) setState(() => _w = out);
+      }
+    } catch (_) {
+      // Offline: stale cache (if any) stays; no error UI in the hero.
+    }
+  }
+
+  Widget _item(IconData icon, String label, String value) {
+    return Tooltip(
+      message: label,
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(icon, size: 15, color: const Color(0xFFB6FF7A)),
+        const SizedBox(width: 3),
+        Text(value,
+            style: const TextStyle(
+                color: Colors.white,
+                fontSize: 12,
+                fontWeight: FontWeight.w700)),
+      ]),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = widget.l;
+    final w = _w;
+    String fmt(String key, int digits, String unit) =>
+        w?[key] == null ? '--$unit' : '${w![key]!.toStringAsFixed(digits)}$unit';
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        _item(Icons.thermostat, l.t('weatherTemp'), fmt('temp', 1, '°C')),
+        const SizedBox(width: 10),
+        _item(Icons.air, l.t('weatherWind'), fmt('wind', 0, ' km/h')),
+        const SizedBox(width: 10),
+        _item(Icons.water_drop, l.t('weatherHumidity'),
+            fmt('humidity', 0, '%')),
+        const SizedBox(width: 10),
+        _item(Icons.explore, l.t('weatherMagnetic'),
+            'Kp ${fmt('kp', 1, '')}'),
+        const SizedBox(width: 10),
+        _item(Icons.wb_sunny, l.t('weatherUv'), 'UV ${fmt('uv', 1, '')}'),
+      ]),
+    );
+  }
+}
+
 class HomePage extends StatefulWidget {
   final AppData data;
   final VoidCallback onOpenMap;
@@ -4019,13 +4159,8 @@ class _HomePageState extends State<HomePage> {
                                             fontSize: 16,
                                             height: 1.3,
                                             fontWeight: FontWeight.w700)),
-                                    const SizedBox(height: 6),
-                                    Text(l.t('mapSearchNavigate'),
-                                        softWrap: true,
-                                        style: const TextStyle(
-                                            color: Colors.white70,
-                                            fontSize: 13,
-                                            height: 1.35)),
+                                    const SizedBox(height: 8),
+                                    HeroWeatherLine(l: l),
                                   ],
                                 ),
                               ),
