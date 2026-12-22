@@ -12,7 +12,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_cropper/image_cropper.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:latlong2/latlong.dart' hide Path;
+import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -711,6 +711,17 @@ class L {
     'verifiable': ['Verifiable', 'যাচাইযোগ্য'],
     'researchGrade': ['Research Grade', 'গবেষণা মান'],
     'heading': ['Heading', 'দিক'],
+    'notifications': ['Notifications', 'বিজ্ঞপ্তি'],
+    'newPlantAdded': ['New plant added', 'নতুন গাছ যোগ হয়েছে'],
+    'floweringSeasonStarted': ['Flowering season started', 'ফুল ফোটার মৌসুম শুরু হয়েছে'],
+    'noNotifications': ['No notifications yet', 'এখনো কোনো বিজ্ঞপ্তি নেই'],
+    'noNotificationsNote': ['New plants and flowering season starts will appear here.', 'নতুন গাছ ও ফুল ফোটার মৌসুম শুরুর খবর এখানে আসবে।'],
+    'markAllSeen': ['Mark all seen', 'সব দেখা হয়েছে'],
+    'newLabel': ['New', 'নতুন'],
+    'justNow': ['Just now', 'এইমাত্র'],
+    'minutesAgo': ['{n} min ago', '{n} মিনিট আগে'],
+    'hoursAgo': ['{n} hr ago', '{n} ঘণ্টা আগে'],
+    'daysAgo': ['{n} days ago', '{n} দিন আগে'],
   };
 }
 
@@ -3350,6 +3361,331 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 }
 
+
+/// Free in-app notifications (no push service): newly approved
+/// plants since the user last opened the notifications page.
+/// "Last seen" lives in SharedPreferences on this device only.
+const String _kNotifLastSeenKey = 'notifications_last_seen_ms';
+
+DateTime? plantApprovedAt(Plant p) =>
+    DateTime.tryParse(p.reviewedAt) ?? DateTime.tryParse(p.submittedAt);
+
+/// Approved, real (non-sample) plants, newest first.
+List<Plant> notificationPlants(AppData data) {
+  final plants = data.plants
+      .where((p) => p.isApproved && !p.sample && plantApprovedAt(p) != null)
+      .toList()
+    ..sort((a, b) => plantApprovedAt(b)!.compareTo(plantApprovedAt(a)!));
+  return plants.take(50).toList();
+}
+
+/// One notification row: a newly approved plant, or a mapped
+/// species whose flowering season starts this month.
+class AppNotification {
+  final Plant plant;
+  final bool floweringStart;
+  final DateTime when;
+  const AppNotification(this.plant, this.floweringStart, this.when);
+  String get id =>
+      '${floweringStart ? 'flowering' : 'plant'}_${plant.id}_'
+      '${when.year}_${when.month}';
+}
+
+/// Flowering-season-start notifications: one per mapped species
+/// (first mapped plant carries its name/landmark/picture) whose
+/// iNaturalist Flowers data starts this month. Cached in the
+/// service per month, so repeat opens are instant/offline-safe.
+Future<List<AppNotification>> floweringNotifications(AppData data) async {
+  final bySpecies = <String, Plant>{};
+  for (final p in data.plants.where((p) => p.isApproved)) {
+    bySpecies.putIfAbsent(p.speciesId, () => p);
+  }
+  final entries = bySpecies.entries.toList();
+  final now = DateTime.now();
+  final monthStart = DateTime(now.year, now.month, 1);
+  final out = <AppNotification>[];
+  for (var i = 0; i < entries.length; i += 6) {
+    final batch = entries.skip(i).take(6).toList();
+    final results = await Future.wait(batch.map((e) =>
+        PlantInfoService().floweringSeasonStartedThisMonth(
+            data.speciesOf(e.value).scientificName)));
+    for (var j = 0; j < batch.length; j++) {
+      if (results[j] == true) {
+        out.add(AppNotification(batch[j].value, true, monthStart));
+      }
+    }
+  }
+  return out;
+}
+
+Future<List<AppNotification>> allNotifications(AppData data) async {
+  final items = <AppNotification>[
+    for (final p in notificationPlants(data))
+      AppNotification(p, false, plantApprovedAt(p)!),
+    ...await floweringNotifications(data),
+  ]..sort((a, b) => b.when.compareTo(a.when));
+  return items.take(50).toList();
+}
+
+Future<int> unreadNotificationCount(AppData data) async {
+  final prefs = await SharedPreferences.getInstance();
+  final lastSeen = prefs.getInt(_kNotifLastSeenKey);
+  final items = await allNotifications(data);
+  if (lastSeen == null) return items.length;
+  return items
+      .where((n) => n.when.millisecondsSinceEpoch > lastSeen)
+      .length;
+}
+
+String notificationTimeLabel(DateTime when, L l) {
+  final diff = DateTime.now().difference(when.toLocal());
+  if (diff.inMinutes < 1) return l.t('justNow');
+  if (diff.inMinutes < 60) {
+    return l.t('minutesAgo').replaceAll('{n}', '${diff.inMinutes}');
+  }
+  if (diff.inHours < 24) {
+    return l.t('hoursAgo').replaceAll('{n}', '${diff.inHours}');
+  }
+  if (diff.inDays < 30) {
+    return l.t('daysAgo').replaceAll('{n}', '${diff.inDays}');
+  }
+  const months = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+  ];
+  final d = when.toLocal();
+  return '${d.day} ${months[d.month - 1]} ${d.year}';
+}
+
+/// Bell with unread badge for the Home app bar.
+class NotificationBell extends StatefulWidget {
+  final AppData data;
+  const NotificationBell({super.key, required this.data});
+  @override
+  State<NotificationBell> createState() => _NotificationBellState();
+}
+
+class _NotificationBellState extends State<NotificationBell> {
+  int _unread = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(NotificationBell old) {
+    super.didUpdateWidget(old);
+    if (old.data.plants.length != widget.data.plants.length ||
+        (notificationPlants(old.data).firstOrNull?.id !=
+            notificationPlants(widget.data).firstOrNull?.id)) {
+      _load();
+    }
+  }
+
+  Future<void> _load() async {
+    final count = await unreadNotificationCount(widget.data);
+    if (mounted) setState(() => _unread = count);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: widget.data.l.t('notifications'),
+      icon: Badge(
+        isLabelVisible: _unread > 0,
+        label: Text(_unread > 99 ? '99+' : '$_unread'),
+        child: const Icon(Icons.notifications_outlined, color: Colors.white),
+      ),
+      onPressed: () async {
+        await Navigator.of(context).push(_SmoothRoute(
+            builder: (_) => NotificationsPage(data: widget.data)));
+        _load(); // page marked everything seen
+      },
+    );
+  }
+}
+
+class NotificationsPage extends StatefulWidget {
+  final AppData data;
+  const NotificationsPage({super.key, required this.data});
+  @override
+  State<NotificationsPage> createState() => _NotificationsPageState();
+}
+
+class _NotificationsPageState extends State<NotificationsPage> {
+  Set<String> _unreadIds = {};
+  List<AppNotification>? _items;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  /// Load new-plant + flowering-start items, capture which are
+  /// new, then mark all seen so the bell badge clears. New
+  /// items stay highlighted this visit.
+  Future<void> _load() async {
+    final prefs = await SharedPreferences.getInstance();
+    final lastSeen = prefs.getInt(_kNotifLastSeenKey);
+    final items = await allNotifications(widget.data);
+    final unread = items
+        .where((n) =>
+            lastSeen == null ||
+            n.when.millisecondsSinceEpoch > lastSeen)
+        .map((n) => n.id)
+        .toSet();
+    await prefs.setInt(
+        _kNotifLastSeenKey, DateTime.now().millisecondsSinceEpoch);
+    if (mounted) {
+      setState(() { _items = items; _unreadIds = unread; });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final data = widget.data;
+    final l = data.l;
+    final items = _items;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(l.t('notifications')),
+        actions: [
+          if (_unreadIds.isNotEmpty)
+            IconButton(
+              tooltip: l.t('markAllSeen'),
+              icon: const Icon(Icons.done_all),
+              onPressed: () => setState(() => _unreadIds = {}),
+            ),
+          LangToggle(lang: data.lang, onChanged: data.onLangChange),
+        ],
+      ),
+      body: items == null
+          ? const Center(child: CircularProgressIndicator())
+          : items.isEmpty
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.notifications_none,
+                        size: 56, color: kGreen700),
+                    const SizedBox(height: 12),
+                    Text(l.t('noNotifications'),
+                        style: const TextStyle(
+                            fontSize: 17, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 6),
+                    Text(l.t('noNotificationsNote'),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.black54)),
+                  ],
+                ),
+              ),
+            )
+          : ListView.separated(
+              padding: const EdgeInsets.all(16),
+              itemCount: items.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 10),
+              itemBuilder: (context, i) {
+                final n = items[i];
+                final p = n.plant;
+                final s = data.speciesOf(p);
+                final unread = _unreadIds.contains(n.id);
+                final name = data.lang == 1 && s.banglaName.isNotEmpty
+                    ? s.banglaName
+                    : s.englishName;
+                return Card(
+                  color: unread ? kGreen100 : Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    side: BorderSide(
+                        color: unread ? kGreen700 : Colors.black12,
+                        width: unread ? 1.4 : 1),
+                  ),
+                  child: ListTile(
+                    contentPadding: const EdgeInsets.all(10),
+                    leading: p.allPhotoPaths.isNotEmpty
+                        ? PlantUserPhoto(
+                            data: data, plant: p, width: 56, height: 56)
+                        : SpeciesImage(
+                            species: s, lang: data.lang,
+                            width: 56, height: 56),
+                    title: Row(
+                      children: [
+                        Expanded(
+                          child: Text(name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.bold)),
+                        ),
+                        if (unread)
+                          Chip(
+                            label: Text(l.t('newLabel'),
+                                style: const TextStyle(
+                                    fontSize: 11, color: Colors.white)),
+                            backgroundColor: kGreen700,
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                          ),
+                      ],
+                    ),
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                                n.floweringStart
+                                    ? Icons.local_florist
+                                    : Icons.eco,
+                                size: 15, color: kGreen800),
+                            const SizedBox(width: 3),
+                            Expanded(
+                              child: Text(
+                                  l.t(n.floweringStart
+                                      ? 'floweringSeasonStarted'
+                                      : 'newPlantAdded'),
+                                  style: const TextStyle(
+                                      color: kGreen800,
+                                      fontWeight: FontWeight.w600)),
+                            ),
+                          ],
+                        ),
+                        Row(
+                          children: [
+                            const Icon(Icons.place_outlined,
+                                size: 15, color: Colors.black54),
+                            const SizedBox(width: 3),
+                            Expanded(
+                              child: Text(l.t(p.landmark),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis),
+                            ),
+                          ],
+                        ),
+                        Text(
+                          notificationTimeLabel(n.when, l),
+                          style: const TextStyle(
+                              fontSize: 12, color: Colors.black54),
+                        ),
+                      ],
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.of(context).push(_SmoothRoute(
+                        builder: (_) =>
+                            PlantDetailsPage(data: data, plant: p))),
+                  ),
+                );
+              },
+            ),
+    );
+  }
+}
+
 class MainShell extends StatefulWidget {
   final AppData data;
   const MainShell({super.key, required this.data});
@@ -3573,6 +3909,7 @@ class _HomePageState extends State<HomePage> {
         ),
         actions: [
           LangToggle(lang: data.lang, onChanged: data.onLangChange),
+          NotificationBell(data: data),
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: InkWell(

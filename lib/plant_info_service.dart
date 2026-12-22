@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
-const _timeout = Duration(seconds: 8);
 
 /// One GBIF species suggestion while typing in Add Plant.
 class SpeciesSuggestion {
@@ -709,6 +708,51 @@ extension SpeciesStatsService on PlantInfoService {
       final count = (m['$month'] as num?)?.toInt() ?? 0;
       await prefs.setInt(key, count);
       return count;
+    } catch (_) { return null; }
+  }
+
+  /// True when iNaturalist Flowers data shows this species in
+  /// flower in the current month but not in the previous month
+  /// (month-of-year histogram, all years) — i.e. its flowering
+  /// season is starting now. Null when unknown. Cached per month.
+  Future<bool?> floweringSeasonStartedThisMonth(
+      String scientificName) async {
+    final sci = scientificName.trim();
+    if (sci.isEmpty) return null;
+    final prefs = await SharedPreferences.getInstance();
+    final now = DateTime.now();
+    final month = now.month;
+    final prevMonth = month == 1 ? 12 : month - 1;
+    final key = 'inat_flowering_season_${now.year}_$month'
+        '_${sci.toLowerCase().replaceAll(' ', '_')}';
+    final cached = prefs.getInt(key);
+    if (cached != null) return cached < 0 ? null : cached == 1;
+    try {
+      final taxaUri = Uri.https('api.inaturalist.org',
+          '/v1/taxa/autocomplete', {'q': sci, 'per_page': '5'});
+      final taxaRes = await http.get(taxaUri).timeout(_timeout);
+      if (taxaRes.statusCode != 200) return null;
+      final taxa = (jsonDecode(taxaRes.body)['results'] as List?) ?? const [];
+      int? taxonId;
+      for (final t in taxa) {
+        final m = Map<String, dynamic>.from(t as Map);
+        if ((m['name'] ?? '').toString().toLowerCase() == sci.toLowerCase()) {
+          taxonId = (m['id'] as num).toInt(); break;
+        }
+      }
+      if (taxonId == null) { await prefs.setInt(key, -1); return null; }
+      final uri = Uri.https('api.inaturalist.org', '/v1/observations/histogram', {
+        'taxon_id': '$taxonId', 'interval': 'month_of_year',
+        'term_id': '12', 'term_value_id': '13',
+      });
+      final r = await http.get(uri).timeout(_timeout);
+      if (r.statusCode != 200) return null;
+      final m = (jsonDecode(r.body)['results']?['month_of_year'] as Map?) ?? const {};
+      final current = (m['$month'] as num?)?.toInt() ?? 0;
+      final previous = (m['$prevMonth'] as num?)?.toInt() ?? 0;
+      final started = current > 0 && previous == 0;
+      await prefs.setInt(key, started ? 1 : 0);
+      return started;
     } catch (_) { return null; }
   }
 
