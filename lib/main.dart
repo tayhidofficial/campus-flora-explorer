@@ -569,6 +569,19 @@ class L {
     'pending': ['Pending', 'অপেক্ষমাণ'],
     'contributionsShort': ['Contributions', 'অবদান'],
     'memberSince': ['Member since {date}', '{date} থেকে সদস্য'],
+    'profileInfo': ['Profile information', 'প্রোফাইলের তথ্য'],
+    'collegeLabel': ['College', 'কলেজ'],
+    'emailLabel': ['Email', 'ইমেইল'],
+    'registrationLabel': ['Registration number', 'রেজিস্ট্রেশন নম্বর'],
+    'sessionLabel': ['Session', 'সেশন'],
+    'residenceLabel': ['Hall / Residence', 'হল / বাসস্থান'],
+    'phoneLabel': ['Phone', 'ফোন'],
+    'bloodLabel': ['Blood group', 'রক্তের গ্রুপ'],
+    'addressLabel': ['Address', 'ঠিকানা'],
+    'dobLabel': ['Date of birth', 'জন্মতারিখ'],
+    'bioLabel': ['Bio', 'নিজের সম্পর্কে'],
+    'favouriteLabel': ['Favourite plant', 'প্রিয় গাছ'],
+    'memberSinceLabel': ['Member since', 'সদস্য হয়েছেন'],
     'departmentOf': ['Department of {dept}', '{dept} বিভাগ'],
     'studentDeveloperBangladesh': ['Developer • Bangladesh', 'ডেভেলপার • বাংলাদেশ'],
     'developerBioShort': ['Developer from Bangladesh, combining Botany and Computer Science & Technology to document campus plant diversity and turn the campus into a living botanical classroom.', 'বাংলাদেশের ডেভেলপার — উদ্ভিদবিজ্ঞান ও কম্পিউটার সায়েন্স অ্যান্ড টেকনোলজির সমন্বয়ে ক্যাম্পাসের উদ্ভিদ বৈচিত্র্য নথিভুক্ত করে ক্যাম্পাসকে জীবন্ত উদ্ভিদবিজ্ঞানের শ্রেণিকক্ষে পরিণত করছেন।'],
@@ -3008,21 +3021,45 @@ class _ProfilePageState extends State<ProfilePage> {
         ),
       );
 
-  Widget _infoRow(String text) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 9),
+  Widget _infoCard(IconData icon, String label, String value, Color tint) =>
+      Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: const Color(0xFFDCE8DC)),
+          boxShadow: const [
+            BoxShadow(color: Color(0x0D000000), blurRadius: 6, offset: Offset(0, 2))
+          ],
+        ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Container(
-              margin: const EdgeInsets.only(top: 5),
-              width: 11,
-              height: 11,
-              decoration: const BoxDecoration(
-                  color: kGreen700, shape: BoxShape.circle),
+              width: 40, height: 40,
+              decoration: BoxDecoration(
+                  color: tint.withOpacity(0.14),
+                  borderRadius: BorderRadius.circular(12)),
+              child: Icon(icon, color: tint, size: 21),
             ),
-            const SizedBox(width: 14),
+            const SizedBox(width: 13),
             Expanded(
-                child: Text(text, style: const TextStyle(fontSize: 16))),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label,
+                      style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.black45)),
+                  const SizedBox(height: 2),
+                  Text(value,
+                      style: const TextStyle(
+                          fontSize: 15.5, fontWeight: FontWeight.w600)),
+                ],
+              ),
+            ),
           ],
         ),
       );
@@ -3209,17 +3246,67 @@ class _ProfilePageState extends State<ProfilePage> {
             ],
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(28, 22, 28, 8),
+            padding: const EdgeInsets.fromLTRB(20, 22, 20, 4),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _infoRow(_collegeText(data)),
+                Padding(
+                  padding: const EdgeInsets.only(left: 4, bottom: 12),
+                  child: Text(data.l.t('profileInfo'),
+                      style: const TextStyle(
+                          fontSize: 18, fontWeight: FontWeight.bold)),
+                ),
+                _infoCard(Icons.school, data.l.t('collegeLabel'),
+                    _collegeText(data), kGreen700),
                 if (_departmentText(data).isNotEmpty)
-                  _infoRow(_departmentText(data)),
+                  _infoCard(Icons.menu_book, data.l.t('department'),
+                      _departmentText(data), const Color(0xFF2E7D9F)),
                 if ((data.repo.currentEmail ?? '').isNotEmpty)
-                  _infoRow(data.repo.currentEmail!),
-                if (genderLevel.isNotEmpty) _infoRow(genderLevel),
-                if (memberSince != null) _infoRow(memberSince),
+                  _infoCard(Icons.mail_outline, data.l.t('emailLabel'),
+                      data.repo.currentEmail!, const Color(0xFF7A4FA3)),
+                if (p != null && p.username.trim().isNotEmpty)
+                  _infoCard(Icons.alternate_email, data.l.t('username'),
+                      '@${p.username.trim()}', const Color(0xFFB26A00)),
+                if (_badgeText(data).isNotEmpty)
+                  _infoCard(Icons.badge_outlined, data.l.t('role'),
+                      _badgeText(data), const Color(0xFF00897B)),
+                if (genderLevel.isNotEmpty)
+                  _infoCard(Icons.person_outline, data.l.t('gender'),
+                      genderLevel, const Color(0xFFC2185B)),
+                if (p != null && p.registrationNo.trim().isNotEmpty)
+                  _infoCard(Icons.numbers, data.l.t('registrationLabel'),
+                      p.registrationNo.trim(), const Color(0xFF455A64)),
+                if (p != null && p.session.trim().isNotEmpty)
+                  _infoCard(Icons.calendar_month_outlined,
+                      data.l.t('sessionLabel'), p.session.trim(),
+                      const Color(0xFF5E35B1)),
+                if (p != null && p.residence.trim().isNotEmpty)
+                  _infoCard(Icons.home_outlined, data.l.t('residenceLabel'),
+                      data.l.t(p.residence.trim()),
+                      const Color(0xFF6D4C41)),
+                if (p != null && p.phone.trim().isNotEmpty)
+                  _infoCard(Icons.phone_outlined, data.l.t('phoneLabel'),
+                      p.phone.trim(), const Color(0xFF0277BD)),
+                if (p != null && p.bloodGroup.trim().isNotEmpty)
+                  _infoCard(Icons.bloodtype_outlined, data.l.t('bloodLabel'),
+                      p.bloodGroup.trim(), const Color(0xFFC62828)),
+                if (p != null && p.address.trim().isNotEmpty)
+                  _infoCard(Icons.location_on_outlined,
+                      data.l.t('addressLabel'), p.address.trim(),
+                      const Color(0xFFAD1457)),
+                if (p != null && p.dateOfBirth.trim().isNotEmpty)
+                  _infoCard(Icons.cake_outlined, data.l.t('dobLabel'),
+                      p.dateOfBirth.trim(), const Color(0xFFEF6C00)),
+                if (p != null && p.bio.trim().isNotEmpty)
+                  _infoCard(Icons.format_quote_outlined, data.l.t('bioLabel'),
+                      p.bio.trim(), const Color(0xFF33691E)),
+                if (p != null && p.favouritePlant.trim().isNotEmpty)
+                  _infoCard(Icons.local_florist_outlined,
+                      data.l.t('favouriteLabel'), p.favouritePlant.trim(),
+                      const Color(0xFF2E7D32)),
+                if (memberSince != null)
+                  _infoCard(Icons.eco_outlined, data.l.t('memberSinceLabel'),
+                      memberSince, kGreen700),
               ],
             ),
           ),
