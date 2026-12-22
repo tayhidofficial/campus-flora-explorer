@@ -8,6 +8,6 @@
 ///
 /// No secret key or password must ever be added here or anywhere in
 /// this repository.
-const String supabaseUrl = 'https://podkmwzoavrnxhoupiiy.supabase.co';
+const String supabaseUrl = 'https://nsawzbmxwyozauxbdbgr.supabase.co';
 const String supabasePublishableKey =
-    'sb_publishable_kSFM3ELxgFiM_HWx_yUrdA_J1l4mUR8';
+    'sb_publishable_u8pYcgZah6yDsz_z1KyC1w_fra8i_Tg';

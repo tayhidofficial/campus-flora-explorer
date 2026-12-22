@@ -12,7 +12,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_cropper/image_cropper.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:latlong2/latlong.dart' hide Path;
+import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -44,7 +44,7 @@ final ValueNotifier<bool> kNavigationActive = ValueNotifier<bool>(false);
 /// (OpenStreetMap / Esri reference labels) so no "API KEY REQUIRED"
 /// watermark ever shows. Paste a free CARTO basemap key here to use
 /// CARTO Voyager + labels; the key is a public tile key, quota only.
-const String kCartoApiKey = 'cb1_5tg3_1_79bd7e7227c44a21becf41e8';
+const String kCartoApiKey = 'cb1_5tu3_1_01a7404ffec502a9ad83d455';
 String cartoTile(String style) => kCartoApiKey.isEmpty
     ? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
     : 'https://{s}.basemaps.cartocdn.com/$style/{z}/{x}/{y}.png?key=$kCartoApiKey';
@@ -706,6 +706,10 @@ class L {
     'heightLarge': ['Large tree (over 5 m)', 'বড় গাছ (৫ মিটারের বেশি)'],
     'required': ['Required', 'আবশ্যক'],
     'updateApp': ['Update app', 'অ্যাপ আপডেট'],
+    'backupNow': ['Backup now', 'এখন ব্যাকআপ'],
+    'backupNowSub': ['Database backup to Google Drive', 'Google Drive-এ ডাটাবেস ব্যাকআপ'],
+    'backupDone': ['Backup done', 'ব্যাকআপ হয়েছে'],
+    'backupFailed': ['Backup failed — setup pending', 'ব্যাকআপ হয়নি — সেটআপ বাকি'],
     'noUpdateAvailable': ['No update available', 'কোনো আপডেট নেই'],
     'youHaveLatest': ['You have the latest version', 'আপনার কাছে সর্বশেষ সংস্করণ আছে'],
     'appFeatures': ['Application features', 'অ্যাপের বৈশিষ্ট্য'],
@@ -4025,7 +4029,6 @@ class _HomePageState extends State<HomePage> {
   StreamSubscription<Position>? _posSub;
   Set<String>? _floweringSpeciesIds; // iNaturalist current month
 
-  AppData get data => widget.data;
   @override
   void initState() {
     super.initState();
@@ -9631,9 +9634,20 @@ class MorePage extends StatelessWidget {
                     .replaceAll(
                         '{reports}',
                         '${data.adminReports.where((r) => r.status == PlantStatus.pending).length}'),
-                divider: false,
                 onTap: () => Navigator.of(context).push(_SmoothRoute(
                     builder: (_) => AdminPage(data: data))),
+              ),
+              _row(
+                icon: Icons.cloud_upload_outlined,
+                title: l.t('backupNow'),
+                subtitle: l.t('backupNowSub'),
+                divider: false,
+                onTap: () async {
+                  final ok = await data.repo.runBackupNow();
+                  if (context.mounted) {
+                    snack(context, l.t(ok ? 'backupDone' : 'backupFailed'));
+                  }
+                },
               ),
             ]),
           ],
