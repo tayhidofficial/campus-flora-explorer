@@ -257,3 +257,6 @@ if 'desugar_jdk_libs' not in s:
         s+='\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
 open(p,'w').write(s)
 PYEOF
+
+# Fix nullable Position access in v1.7.0 main.dart
+sed -i 's/pos\.latitude/pos!.latitude/g; s/pos\.longitude/pos!.longitude/g' lib/main.dart
