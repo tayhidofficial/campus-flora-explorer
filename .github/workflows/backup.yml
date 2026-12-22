@@ -3,13 +3,11 @@ name: Weekly data backup
 # Weekly JSON export of the online database, kept as a workflow
 # artifact (not committed, to avoid repo noise). Download it from
 # the Actions run when needed; artifacts are kept for 90 days.
-#
 # Limitation: this uses the public publishable key, and Row Level
 # Security only lets it read species + APPROVED plants. Pending and
 # rejected submissions are NOT in this backup. A full backup would
 # need an owner-held key stored as a CI secret later. No secret key
 # may ever be committed to this repository.
-
 on:
   schedule:
     - cron: "23 4 * * 1" # Mondays 04:23 UTC
@@ -19,8 +17,8 @@ permissions:
   contents: read
 
 env:
-  SUPABASE_URL: https://podkmwzoavrnxhoupiiy.supabase.co
-  SUPABASE_PUBLISHABLE_KEY: sb_publishable_kSFM3ELxgFiM_HWx_yUrdA_J1l4mUR8
+  SUPABASE_URL: https://nsawzbmxwyozauxbdbgr.supabase.co
+  SUPABASE_PUBLISHABLE_KEY: sb_publishable_u8pYcgZah6yDsz_z1KyC1w_fra8i_Tg
 
 jobs:
   backup:
