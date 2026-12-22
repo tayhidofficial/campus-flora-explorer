@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/tayhidofficial/campus-flora-explorer/releases/tag/v1.6.0"><img src="https://img.shields.io/badge/release-v1.6.0-blue" alt="Latest release"></a>
+  <a href="https://github.com/tayhidofficial/campus-flora-explorer/releases/tag/v1.7.0"><img src="https://img.shields.io/badge/release-v1.7.0-blue" alt="Latest release"></a>
   <a href="https://github.com/tayhidofficial/campus-flora-explorer/releases/latest/download/CampusFloraExplorer.apk"><img src="https://img.shields.io/badge/Download-APK-green" alt="Download APK"></a>
   <a href="https://tayhidofficial.github.io/campus-flora-explorer/"><img src="https://img.shields.io/badge/Website-Landing%20page-orange" alt="Landing page"></a>
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/license-PolyForm%20Noncommercial-lightgrey" alt="License"></a>

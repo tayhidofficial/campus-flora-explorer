@@ -8,7 +8,7 @@ rm -rf test
 
 M=android/app/src/main/AndroidManifest.xml
 # Each permission ensured separately so re-runs never duplicate entries.
-for PERM in INTERNET ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION CAMERA; do
+for PERM in INTERNET ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION CAMERA POST_NOTIFICATIONS; do
   if ! grep -q "android.permission.$PERM\"" $M; then
     sed -i "s|<application|<uses-permission android:name=\"android.permission.$PERM\"/>\n    <application|" $M
   fi
@@ -207,5 +207,38 @@ done
 # Adaptive-icon XML from flutter create would override the PNG on new
 # Android versions; remove it so the supplied icon shows everywhere.
 rm -rf android/app/src/main/res/mipmap-anydpi-v26
+
+# Firebase push (free FCM): only when google-services.json is committed
+# at repo root (it is not secret). Without it the app still builds and
+# push init silently no-ops.
+if [ -f google-services.json ]; then
+  cp google-services.json android/app/google-services.json
+  python3 - <<'PYEOF'
+import os
+# settings.gradle(.kts): declare google-services plugin version
+for path, line in [
+    ('android/settings.gradle.kts',
+     '    id("com.google.gms.google-services") version "4.4.2" apply false\n'),
+    ('android/settings.gradle',
+     "    id 'com.google.gms.google-services' version '4.4.2' apply false\n"),
+]:
+    if os.path.exists(path):
+        s = open(path).read()
+        if 'google-services' not in s and 'plugins {' in s:
+            s = s.replace('plugins {', 'plugins {\n' + line.rstrip('\n'), 1)
+            open(path, 'w').write(s)
+        break
+for path, line in [
+    ('android/app/build.gradle.kts', 'id("com.google.gms.google-services")'),
+    ('android/app/build.gradle', "id 'com.google.gms.google-services'"),
+]:
+    if os.path.exists(path):
+        s = open(path).read()
+        if 'google-services' not in s and 'plugins {' in s:
+            s = s.replace('plugins {', 'plugins {\n    ' + line, 1)
+            open(path, 'w').write(s)
+        break
+PYEOF
+fi
 
 echo "Setup complete: android/ generated, permissions + label + icon patched."
