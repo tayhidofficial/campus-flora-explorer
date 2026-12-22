@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+const _timeout = Duration(seconds: 8);
 
 /// One GBIF species suggestion while typing in Add Plant.
 class SpeciesSuggestion {
