@@ -12,7 +12,7 @@ Deno.serve(async (req) => {
     form.append("images", new Blob([bytes], { type: "image/jpeg" }), "plant.jpg");
     form.append("organs", "auto");
     const res = await fetch(
-      `https://my-api.plantnet.org/v2/identify/all?api-key=${key}&lang=en&nb-results=5`,
+      `https://my-api.plantnet.org/v2/identify/all?include-related-images=true&api-key=${key}&lang=en&nb-results=5`,
       { method: "POST", body: form },
     );
     if (!res.ok) return Response.json({ results: [] });
@@ -24,6 +24,7 @@ Deno.serve(async (req) => {
       genus: r.species?.genus?.scientificNameWithoutAuthor ?? "",
       score: r.score ?? 0,
       gbifId: r.gbif?.id ?? null,
+      imageUrl: r.images?.[0]?.url?.m ?? r.images?.[0]?.url?.s ?? r.images?.[0]?.url?.o ?? "",
     })).filter((r: any) => r.scientificName);
     return Response.json({ results });
   } catch (_) {
