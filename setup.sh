@@ -30,6 +30,27 @@ if 'UCropActivity' not in s and '</application>' in s:
 PYEOF
 fi
 
+# Google sign-in (Supabase OAuth) deep link: campusflora://login-callback
+# must open MainActivity so supabase_flutter can finish the session.
+if ! grep -q "campusflora" $M; then
+  python3 - <<'PYEOF'
+m = 'android/app/src/main/AndroidManifest.xml'
+s = open(m).read()
+intent = ('            <intent-filter>\n'
+          '                <action android:name="android.intent.action.VIEW" />\n'
+          '                <category android:name="android.intent.category.DEFAULT" />\n'
+          '                <category android:name="android.intent.category.BROWSABLE" />\n'
+          '                <data android:scheme="campusflora" android:host="login-callback" />\n'
+          '            </intent-filter>\n')
+if 'campusflora' not in s:
+    i = s.find('.MainActivity')
+    j = s.find('</activity>', i)
+    if i != -1 and j != -1:
+        s = s[:j] + intent + '        ' + s[j:]
+        open(m, 'w').write(s)
+PYEOF
+fi
+
 # Launcher short name (full name stays "Campus Flora Explorer" in-app).
 sed -i 's|android:label="[^"]*"|android:label="Flora Explorer"|' $M
 
