@@ -37,6 +37,11 @@ class PlantInfo {
   /// sections (plain text, capped), '' when the article has none.
   final String wikiUses;
   final String wikiFeatures;
+  final String banglaName;
+  final String englishName;
+  final String localName;
+  final String habit;
+  final double? heightM;
 
   const PlantInfo({
     this.wikiExtract = '',
@@ -57,6 +62,11 @@ class PlantInfo {
     this.gbifSpecies = '',
     this.wikiUses = '',
     this.wikiFeatures = '',
+    this.banglaName = '',
+    this.englishName = '',
+    this.localName = '',
+    this.habit = '',
+    this.heightM,
   });
 
   bool get isEmpty =>
@@ -81,6 +91,8 @@ class PlantInfo {
         'gbifSpecies': gbifSpecies,
         'wikiUses': wikiUses,
         'wikiFeatures': wikiFeatures,
+        'banglaName': banglaName, 'englishName': englishName,
+        'localName': localName, 'habit': habit, 'heightM': heightM,
       };
 
   factory PlantInfo.fromJson(Map<String, dynamic> j) => PlantInfo(
@@ -102,6 +114,11 @@ class PlantInfo {
         gbifSpecies: j['gbifSpecies'] as String? ?? '',
         wikiUses: j['wikiUses'] as String? ?? '',
         wikiFeatures: j['wikiFeatures'] as String? ?? '',
+        banglaName: j['banglaName'] as String? ?? '',
+        englishName: j['englishName'] as String? ?? '',
+        localName: j['localName'] as String? ?? '',
+        habit: j['habit'] as String? ?? '',
+        heightM: (j['heightM'] as num?)?.toDouble(),
       );
 }
 
@@ -117,7 +134,7 @@ class PlantInfoService {
     try {
       final uri = Uri.https('api.gbif.org', '/v1/species/suggest',
           {'q': q, 'rank': 'SPECIES', 'limit': '8'});
-      final res = await http.get(uri).timeout(PlantInfoService._timeout);
+      final res = await http.get(uri).timeout(_timeout);
       if (res.statusCode != 200) return [];
       final list = jsonDecode(res.body) as List;
       final seen = <String>{};
@@ -144,7 +161,7 @@ class PlantInfoService {
     required int lang, // 0 English, 1 Bangla
   }) async {
     final key =
-        'plant_info_v3_${lang}_${scientificName.toLowerCase().replaceAll(' ', '_')}';
+        'plant_info_v4_${lang}_${scientificName.toLowerCase().replaceAll(' ', '_')}';
     final prefs = await SharedPreferences.getInstance();
     final cached = prefs.getString(key);
     if (cached != null) {
@@ -164,6 +181,8 @@ class PlantInfoService {
     var inatPhoto = '', inatCredit = '', inatCommon = '', inatUrl = '';
     var gbifFamily = '', gbifGenus = '', gbifUrl = '';
     var gbifKingdom = '', gbifPhylum = '', gbifClass = '';
+    var autoBangla = '', autoEnglish = '', autoLocal = '', autoHabit = '';
+    double? autoHeight;
     var gbifOrder = '', gbifSpecies = '';
 
     // Wikipedia: Bangla first when UI is Bangla, else English;
@@ -193,7 +212,7 @@ class PlantInfoService {
           'titles': title.trim(),
           'format': 'json',
         });
-        final res = await http.get(uri).timeout(PlantInfoService._timeout);
+        final res = await http.get(uri).timeout(_timeout);
         if (res.statusCode == 200) {
           final m = Map<String, dynamic>.from(jsonDecode(res.body) as Map);
           final pages = ((m['query'] as Map?)?['pages'] as Map?) ?? const {};
@@ -226,7 +245,7 @@ class PlantInfoService {
       try {
         final uri = Uri.https('$code.wikipedia.org',
             '/api/rest_v1/page/summary/${Uri.encodeComponent(title.trim().replaceAll(' ', '_'))}');
-        final res = await http.get(uri).timeout(PlantInfoService._timeout);
+        final res = await http.get(uri).timeout(_timeout);
         if (res.statusCode != 200) continue;
         final m = Map<String, dynamic>.from(jsonDecode(res.body) as Map);
         final extract = (m['extract'] ?? '').toString().trim();
@@ -253,7 +272,7 @@ class PlantInfoService {
       try {
         final uri = Uri.https('api.inaturalist.org', '/v1/taxa/autocomplete',
             {'q': sci, 'per_page': '5'});
-        final res = await http.get(uri).timeout(PlantInfoService._timeout);
+        final res = await http.get(uri).timeout(_timeout);
         if (res.statusCode == 200) {
           final m = Map<String, dynamic>.from(jsonDecode(res.body) as Map);
           final results = (m['results'] as List?) ?? const [];
@@ -274,6 +293,23 @@ class PlantInfoService {
                 (best['preferred_common_name'] ?? '').toString();
             final id = best['id'];
             if (id != null) inatUrl = 'https://www.inaturalist.org/taxa/$id';
+            autoEnglish = inatCommon;
+            // Bangla/local names from iNaturalist taxonomy (locale bn).
+            try {
+              final bnUri = Uri.https('api.inaturalist.org', '/v1/taxa/autocomplete', {'q': sci, 'per_page': '5', 'locale': 'bn'});
+              final bnRes = await http.get(bnUri).timeout(_timeout);
+              if (bnRes.statusCode == 200) {
+                final bnResults = (jsonDecode(bnRes.body)['results'] as List?) ?? const [];
+                for (final e in bnResults) {
+                  final r = Map<String, dynamic>.from(e as Map);
+                  if ((r['name'] ?? '').toString().toLowerCase() == sci.toLowerCase()) {
+                    final n = (r['preferred_common_name'] ?? '').toString();
+                    if (RegExp(r'[\u0980-\u09FF]').hasMatch(n)) autoBangla = n;
+                    break;
+                  }
+                }
+              }
+            } catch (_) {}
             final photo = best['default_photo'];
             if (photo is Map) {
               inatPhoto =
@@ -293,7 +329,7 @@ class PlantInfoService {
       try {
         final uri = Uri.https(
             'api.gbif.org', '/v1/species/match', {'name': sci});
-        final res = await http.get(uri).timeout(PlantInfoService._timeout);
+        final res = await http.get(uri).timeout(_timeout);
         if (res.statusCode == 200) {
           final m = Map<String, dynamic>.from(jsonDecode(res.body) as Map);
           gbifKingdom = (m['kingdom'] ?? '').toString();
@@ -313,6 +349,53 @@ class PlantInfoService {
       }
     }
 
+    // Wikidata: Bangla/English labels, common name, height (P2048).
+    if (sci.isNotEmpty) {
+      try {
+        final searchUri = Uri.https('www.wikidata.org', '/w/api.php', {'action':'wbsearchentities','search':sci,'language':'en','format':'json','limit':'3'});
+        final sr = await http.get(searchUri).timeout(_timeout);
+        if (sr.statusCode == 200) {
+          final hits = (jsonDecode(sr.body)['search'] as List?) ?? const [];
+          if (hits.isNotEmpty) {
+            final qid = (hits.first as Map)['id'].toString();
+            final entUri = Uri.https('www.wikidata.org', '/w/api.php', {'action':'wbgetentities','ids':qid,'props':'labels|aliases|claims','languages':'bn|en','format':'json'});
+            final er = await http.get(entUri).timeout(_timeout);
+            if (er.statusCode == 200) {
+              final ent = ((jsonDecode(er.body)['entities'] as Map?)?[qid] as Map?) ?? const {};
+              final labels = (ent['labels'] as Map?) ?? const {};
+              if (autoBangla.isEmpty) autoBangla = ((labels['bn'] as Map?)?['value'] ?? '').toString();
+              if (autoEnglish.isEmpty) autoEnglish = ((labels['en'] as Map?)?['value'] ?? '').toString();
+              final aliases = (ent['aliases'] as Map?) ?? const {};
+              final bnAlias = (aliases['bn'] as List?) ?? const [];
+              if (bnAlias.isNotEmpty) autoLocal = ((bnAlias.first as Map)['value'] ?? '').toString();
+              final claims = (ent['claims'] as Map?) ?? const {};
+              final heights = (claims['P2048'] as List?) ?? const [];
+              if (heights.isNotEmpty) {
+                final amount = (((heights.first as Map)['mainsnak'] as Map?)?['datavalue'] as Map?)?['value']?['amount'];
+                autoHeight = double.tryParse(amount.toString().replaceAll('+',''));
+              }
+              final commons = (claims['P1843'] as List?) ?? const [];
+              if (autoLocal.isEmpty && commons.isNotEmpty) {
+                final v = (((commons.first as Map)['mainsnak'] as Map?)?['datavalue'] as Map?)?['value'];
+                if (v is Map) autoLocal = (v['text'] ?? '').toString();
+              }
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    // Habit/height heuristic from Wikipedia text (editable in form).
+    final wikiLow = '$wikiExtract $wikiFeatures'.toLowerCase();
+    if (wikiLow.contains('shrub')) autoHabit = 'Shrub';
+    else if (wikiLow.contains('climber') || wikiLow.contains('vine')) autoHabit = 'Climber';
+    else if (wikiLow.contains('grass')) autoHabit = 'Grass';
+    else if (wikiLow.contains('herb')) autoHabit = 'Herb';
+    else if (wikiLow.contains('tree')) autoHabit = 'Tree';
+    if (autoHeight == null) {
+      final m = RegExp(r'(?:grow|grows|height of|reach|reaches)[^.]{0,40}?(\d+(?:\.\d+)?)\s*(?:m|metres|meters)\b').firstMatch(wikiLow);
+      if (m != null) autoHeight = double.tryParse(m.group(1)!);
+    }
+    if (autoLocal.isEmpty) autoLocal = autoBangla;
     final info = PlantInfo(
       wikiExtract: wikiExtract,
       wikiUrl: wikiUrl,
@@ -332,6 +415,8 @@ class PlantInfoService {
       gbifSpecies: gbifSpecies,
       wikiUses: wikiUses,
       wikiFeatures: wikiFeatures,
+      banglaName: autoBangla, englishName: autoEnglish,
+      localName: autoLocal, habit: autoHabit, heightM: autoHeight,
     );
     if (!info.isEmpty) {
       await prefs.setString(key, jsonEncode(info.toJson()));
@@ -349,7 +434,7 @@ class PlantInfoService {
     for (final c in chunks) {
       try {
         final uri = Uri.https('api.mymemory.translated.net', '/get', {'q': c, 'langpair': 'en|bn'});
-        final r = await http.get(uri).timeout(PlantInfoService._timeout);
+        final r = await http.get(uri).timeout(_timeout);
         final t = r.statusCode == 200 ? (jsonDecode(r.body)['responseData']?['translatedText'] ?? '').toString() : '';
         out.add(t.isEmpty ? c : t);
       } catch (_) { out.add(c); }
@@ -418,7 +503,7 @@ extension SpeciesStatsService on PlantInfoService {
     try {
       final taxaUri = Uri.https('api.inaturalist.org',
           '/v1/taxa/autocomplete', {'q': sci, 'per_page': '5'});
-      final taxaRes = await http.get(taxaUri).timeout(PlantInfoService._timeout);
+      final taxaRes = await http.get(taxaUri).timeout(_timeout);
       if (taxaRes.statusCode != 200) return null;
       final taxa =
           (jsonDecode(taxaRes.body)['results'] as List?) ?? const [];
@@ -442,7 +527,7 @@ extension SpeciesStatsService on PlantInfoService {
         try {
           final uri = Uri.https('api.inaturalist.org', '/v1/observations/histogram',
               {'taxon_id': '$taxonId', 'interval': 'month_of_year', ...extra});
-          final r = await http.get(uri).timeout(PlantInfoService._timeout);
+          final r = await http.get(uri).timeout(_timeout);
           if (r.statusCode == 200) {
             final m = (jsonDecode(r.body)['results']?['month_of_year'] as Map?) ?? const {};
             m.forEach((k, v) { final i = int.tryParse(k.toString()); if (i != null && i >= 1 && i <= 12) months[i - 1] = (v as num).toInt(); });
@@ -486,7 +571,7 @@ extension SpeciesStatsService on PlantInfoService {
               'term_value_id': '${v.$1}',
               'per_page': '0'
             });
-            final r = await http.get(uri).timeout(PlantInfoService._timeout);
+            final r = await http.get(uri).timeout(_timeout);
             if (r.statusCode != 200) return 0;
             return (jsonDecode(r.body)['total_results'] as num?)?.toInt() ??
                 0;
