@@ -4,7 +4,6 @@ name: Supabase keep-alive
 # One tiny read every 3 days keeps it awake. The publishable key is
 # a public client key (Row Level Security protects the data), so it
 # is safe to keep here — never put a secret key in a workflow.
-
 on:
   schedule:
     - cron: "17 3 */3 * *" # every 3 days
@@ -14,8 +13,8 @@ permissions:
   contents: read
 
 env:
-  SUPABASE_URL: https://podkmwzoavrnxhoupiiy.supabase.co
-  SUPABASE_PUBLISHABLE_KEY: sb_publishable_kSFM3ELxgFiM_HWx_yUrdA_J1l4mUR8
+  SUPABASE_URL: https://nsawzbmxwyozauxbdbgr.supabase.co
+  SUPABASE_PUBLISHABLE_KEY: sb_publishable_u8pYcgZah6yDsz_z1KyC1w_fra8i_Tg
 
 jobs:
   ping:
