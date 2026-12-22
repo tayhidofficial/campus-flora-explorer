@@ -6892,6 +6892,8 @@ class _CollegeInfoPageState extends State<CollegeInfoPage> {
                     ]),
                   ),
                 ]),
+    );
+  }
 }
 
 /// Suggestion details: compare the suggested species with your
