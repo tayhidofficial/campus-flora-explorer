@@ -1,236 +1,100 @@
 <!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Campus Flora Explorer — Government Edward College, Pabna</title>
-<meta name="description" content="A flora exploration map of Government Edward College, Pabna. Search, browse and navigate to campus plants with verified botanical data.">
+<meta name="description" content="Flora exploration map of Government Edward College, Pabna — search, browse and navigate to campus plants with verified botanical data.">
 <style>
-:root{
-  --green-900:#0b3d20;--green-800:#0d5c2e;--green-700:#0d7a38;--green-500:#159947;
-  --green-100:#e3f2e2;--green-50:#f4f8f1;--ink:#17301f;--muted:#5a7263;--card:#ffffff;
-  --radius:20px;--shadow:0 10px 30px rgba(13,92,46,.13);
-}
-*{box-sizing:border-box;margin:0;padding:0}
-html{scroll-behavior:smooth}
-body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Hind Siliguri","Noto Sans Bengali",sans-serif;
-  background:var(--green-50);color:var(--ink);line-height:1.6}
-.bn{font-family:"Hind Siliguri","Noto Sans Bengali",system-ui,sans-serif}
-a{color:var(--green-700)}
-.wrap{max-width:1080px;margin:0 auto;padding:0 20px}
-header{position:sticky;top:0;z-index:10;background:rgba(244,248,241,.92);backdrop-filter:blur(8px);
-  border-bottom:1px solid #dcebd8}
-.nav{display:flex;align-items:center;gap:12px;padding:12px 0}
-.logo{width:44px;height:44px;border-radius:12px;object-fit:cover;flex:none}
-.nav b{font-size:17px;line-height:1.2}
-.nav small{display:block;color:var(--muted);font-weight:400;font-size:12px}
-.nav .links{margin-left:auto;display:flex;gap:18px;font-size:14.5px;font-weight:600}
-.nav .links a{text-decoration:none;color:var(--ink)}
-.nav .links a:hover{color:var(--green-700)}
-@media(max-width:640px){.nav .links{display:none}}
-.hero{background:linear-gradient(160deg,var(--green-900),var(--green-800) 55%,var(--green-500));
-  color:#fff;padding:72px 0 64px;text-align:center;position:relative;overflow:hidden}
-.hero::before,.hero::after{content:"";position:absolute;border-radius:50%;background:rgba(255,255,255,.08)}
-.hero::before{width:340px;height:340px;top:-150px;right:-90px}
-.hero::after{width:240px;height:240px;bottom:-130px;left:-70px}
-.hero .logo-big{width:110px;height:110px;margin:0 auto 18px;border-radius:26px;background:#fff;object-fit:cover;
-  box-shadow:0 14px 34px rgba(0,0,0,.28);position:relative;z-index:1}
-.hero h1{font-size:clamp(34px,6vw,54px);line-height:1.12;position:relative;z-index:1}
-.hero .college{font-size:clamp(16px,2.6vw,20px);opacity:.94;margin-top:10px;position:relative;z-index:1}
-.hero .tag{max-width:640px;margin:16px auto 0;opacity:.92;font-size:16.5px;position:relative;z-index:1}
-.btns{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;margin-top:30px;position:relative;z-index:1}
-.btn{display:inline-block;padding:14px 28px;border-radius:14px;font-weight:700;font-size:16px;
-  text-decoration:none;transition:transform .15s ease,box-shadow .15s ease}
-.btn:hover{transform:translateY(-2px)}
-.btn-primary{background:#fff;color:var(--green-800);box-shadow:0 10px 24px rgba(0,0,0,.22)}
-.btn-ghost{background:rgba(255,255,255,.14);color:#fff;border:1.5px solid rgba(255,255,255,.55)}
-.hero .note{margin-top:16px;font-size:13.5px;opacity:.85;position:relative;z-index:1}
-section{padding:60px 0 8px}
-h2{font-size:clamp(24px,4vw,32px);text-align:center;line-height:1.25}
-.lead{text-align:center;color:var(--muted);max-width:680px;margin:12px auto 0;font-size:16px}
+*{box-sizing:border-box;margin:0;padding:0}html{scroll-behavior:smooth}
+body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Hind Siliguri","Noto Sans Bengali",sans-serif;background:#f4f8f1;color:#17301f;line-height:1.6}
+.wrap{max-width:1080px;margin:auto;padding:0 20px}.bn{font-family:"Hind Siliguri","Noto Sans Bengali",sans-serif}
+header{position:sticky;top:0;z-index:10;background:rgba(244,248,241,.92);backdrop-filter:blur(10px);border-bottom:1px solid #dcebd8}
+.nav{display:flex;align-items:center;gap:12px;padding:12px 0}.nav img{width:44px;height:44px;border-radius:12px;object-fit:cover}
+.nav b{font-size:17px;line-height:1.2}.nav small{display:block;color:#5a7263;font-size:12px}
+.links{margin-left:auto;display:flex;gap:18px;font-weight:600;font-size:14.5px}.links a{color:#17301f;text-decoration:none}
+@media(max-width:640px){.links{display:none}}
+.hero{position:relative;color:#fff;text-align:center;padding:76px 0 68px;background:url('assets/welcome-bg.webp') center/cover}
+.hero:before{content:"";position:absolute;inset:0;background:linear-gradient(160deg,rgba(11,61,32,.88),rgba(13,92,46,.72) 55%,rgba(21,153,71,.62))}
+.hero .wrap{position:relative}.hero .icon{width:118px;height:118px;border-radius:28px;background:rgba(255,255,255,.14);padding:8px;box-shadow:0 16px 38px rgba(0,0,0,.3)}
+.hero h1{font-size:clamp(36px,6vw,58px);line-height:1.1;margin-top:18px;text-shadow:0 3px 14px rgba(0,0,0,.35)}
+.hero h1 span{color:#b6ff7a}.college{font-size:clamp(16px,2.6vw,21px);margin-top:10px;font-weight:600}
+.tag{max-width:660px;margin:16px auto 0;opacity:.95;font-size:16.5px}
+.pill{display:inline-block;margin-top:20px;padding:7px 18px;border-radius:999px;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.45);font-weight:700;color:#d8ffd0}
+.btns{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;margin-top:26px}
+.btn{padding:14px 28px;border-radius:14px;font-weight:800;text-decoration:none;transition:.15s}.btn:hover{transform:translateY(-2px)}
+.primary{background:#fff;color:#0d5c2e;box-shadow:0 10px 24px rgba(0,0,0,.25)}.ghost{background:rgba(255,255,255,.14);color:#fff;border:1.5px solid rgba(255,255,255,.55)}
+section{padding:62px 0 8px}h2{font-size:clamp(25px,4vw,34px);text-align:center}.lead{text-align:center;color:#5a7263;max-width:680px;margin:12px auto 0}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:18px;margin-top:36px}
-.card{background:var(--card);border-radius:var(--radius);padding:26px 22px;box-shadow:var(--shadow)}
-.card .icon{width:52px;height:52px;border-radius:15px;background:var(--green-100);
-  display:flex;align-items:center;justify-content:center;font-size:26px;margin-bottom:14px}
-.card h3{font-size:18px;margin-bottom:7px}
-.card p{color:var(--muted);font-size:14.5px}
-.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:18px;margin-top:36px}
-.step{background:var(--card);border-radius:var(--radius);padding:26px 22px;box-shadow:var(--shadow);text-align:center}
-.step .num{width:44px;height:44px;margin:0 auto 13px;border-radius:50%;background:var(--green-700);
-  color:#fff;font-weight:800;font-size:19px;display:flex;align-items:center;justify-content:center}
-.step h3{font-size:17px;margin-bottom:6px}
-.step p{color:var(--muted);font-size:14.5px}
-.shot{margin:36px auto 0;max-width:920px;background:#fff;border-radius:24px;padding:16px;box-shadow:var(--shadow)}
-.shot img{width:100%;height:auto;display:block;border-radius:14px}
-.shot figcaption{text-align:center;color:var(--muted);font-size:13.5px;padding:12px 8px 4px}
-.status{background:var(--green-100);border-radius:var(--radius);padding:26px;margin-top:36px}
-.status h3{font-size:18px;margin-bottom:8px}
-.status p{color:#33513e;font-size:15px}
-.dev{display:flex;gap:20px;align-items:center;background:#fff;border-radius:var(--radius);
-  padding:28px;box-shadow:var(--shadow);margin-top:36px;flex-wrap:wrap}
-.avatar{width:76px;height:76px;border-radius:50%;background:var(--green-700);color:#fff;flex:none;
-  display:flex;align-items:center;justify-content:center;font-weight:800;font-size:26px}
-.dev h3{font-size:20px}
-.dev p{color:var(--muted);font-size:14.5px;max-width:560px}
-.socials{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
-.socials a{background:var(--green-100);color:var(--green-800);text-decoration:none;font-weight:700;
-  font-size:13.5px;padding:8px 16px;border-radius:20px}
-.socials a:hover{background:#cfe8cd}
-footer{background:var(--green-900);color:#cfe8cd;margin-top:64px;padding:40px 0;text-align:center;font-size:14px}
-footer b{color:#fff}
-footer a{color:#9fd3a8}
-@media(max-width:640px){.hero{padding:52px 0 48px}section{padding:44px 0 4px}.dev{justify-content:center;text-align:center}.socials{justify-content:center}}
-</style>
-</head>
-<body>
+.card{background:#fff;border-radius:20px;padding:26px 22px;box-shadow:0 10px 30px rgba(13,92,46,.12)}
+.card .ic{width:52px;height:52px;border-radius:15px;background:#e3f2e2;display:flex;align-items:center;justify-content:center;font-size:26px;margin-bottom:14px}
+.card p{color:#5a7263;font-size:14.5px}.shot{margin:36px auto 0;max-width:980px;background:#fff;border-radius:24px;padding:14px;box-shadow:0 10px 30px rgba(13,92,46,.14)}
+.shot img{width:100%;display:block;border-radius:14px}.shot figcaption{text-align:center;color:#5a7263;font-size:13.5px;padding:12px 8px 4px}
+.status{background:#e3f2e2;border-radius:20px;padding:26px;margin-top:36px}.status p{color:#33513e;font-size:15px;margin-top:8px}
+/* Developer — same as app Developer page */
+.dev{max-width:760px;margin:36px auto 0;background:#f7faf5;border-radius:26px;overflow:hidden;box-shadow:0 14px 38px rgba(13,92,46,.16)}
+.dev-head{position:relative;text-align:center;color:#fff;padding:34px 20px 30px;background:url('assets/welcome-bg.webp') center/cover}
+.dev-head:before{content:"";position:absolute;inset:0;background:linear-gradient(rgba(11,61,32,.45),rgba(11,61,32,.72))}
+.dev-head>*{position:relative}.dev-head .holo{height:168px;object-fit:contain}
+.dev-head h3{font-size:30px;text-shadow:0 2px 8px rgba(0,0,0,.4)}.dev-head .handle{color:#b9f0c0;font-weight:800;font-size:17px}
+.dev-body{padding:22px}.bio{background:#fff;border:1px solid #dce8dc;border-radius:20px;padding:20px;text-align:center;font-size:15.5px;line-height:1.6}
+.socials{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:16px}
+.socials a{background:#eaf7ec;border:1px solid #cbe6cf;border-radius:16px;padding:14px 2px;text-align:center;text-decoration:none;color:#17301f;font-weight:700;font-size:12.5px}
+.socials img{width:40px;height:40px;display:block;margin:0 auto 6px}
+.ver{background:#0b3d20;border-radius:20px;padding:20px;text-align:center;color:#fff;margin-top:16px}
+.ver b{font-size:17px}.ver span{display:block;color:#b9f0c0;font-size:13.5px;margin-top:4px}
+.copy{text-align:center;color:#666;padding:16px 0 26px;font-size:14px}
+@media(max-width:560px){.socials{grid-template-columns:repeat(2,1fr)}}
+footer{background:#0b3d20;color:#cfe8cd;margin-top:64px;padding:40px 0;text-align:center;font-size:14px}footer b{color:#fff}footer a{color:#9fd3a8}
+</style></head><body>
+<header><div class="wrap nav"><img src="assets/app-icon.png" alt="Campus Flora Explorer icon">
+<div><b>Campus Flora Explorer</b><small>Government Edward College, Pabna</small></div>
+<nav class="links"><a href="#features">Features</a><a href="#screens">Screens</a><a href="#developer">Developer</a><a href="https://github.com/tayhidofficial/campus-flora-explorer">GitHub</a></nav></div></header>
 
-<header>
-  <div class="wrap nav">
-    <img class="logo" src="assets/app-icon.png" alt="Campus Flora Explorer icon">
-    <div><b>Campus Flora Explorer</b><small>Government Edward College, Pabna</small></div>
-    <nav class="links">
-      <a href="#features">Features</a>
-      <a href="#how">How it works</a>
-      <a href="#screens">Screens</a>
-      <a href="#developer">Developer</a>
-      <a href="https://github.com/tayhidofficial/campus-flora-explorer">GitHub</a>
-    </nav>
-  </div>
-</header>
+<div class="hero"><div class="wrap">
+<img class="icon" src="assets/app-icon.png" alt="Campus Flora Explorer icon">
+<h1>Campus <span>Flora</span> Explorer</h1>
+<div class="college">Government Edward College, Pabna · <span class="bn">সরকারি এডওয়ার্ড কলেজ, পাবনা</span></div>
+<p class="tag">Explore, learn and navigate to every campus plant — a flora exploration map of our college, with verified botanical data in Bangla and English.</p>
+<div class="pill">Version 1.5.0 · Free • Source Available • No Ads</div>
+<div class="btns"><a class="btn primary" href="https://github.com/tayhidofficial/campus-flora-explorer/releases/download/v1.5.0/CampusFloraExplorer.apk">⬇ Download APK (v1.5.0)</a>
+<a class="btn ghost" href="https://github.com/tayhidofficial/campus-flora-explorer">View source code</a></div>
+</div></div>
 
-<div class="hero">
-  <div class="wrap">
-    <img class="logo-big" src="assets/app-icon.png" alt="Campus Flora Explorer icon">
-    <h1>Campus Flora Explorer</h1>
-    <div class="college">Government Edward College, Pabna · <span class="bn">সরকারি এডওয়ার্ড কলেজ, পাবনা</span></div>
-    <p class="tag">Explore, learn, and document campus plant diversity. A flora
-      exploration map of our college that works like Google Maps — search, browse
-      plant markers, and navigate on foot to any mapped plant, with verified
-      botanical data.</p>
-    <div class="btns">
-      <a class="btn btn-primary" href="https://github.com/tayhidofficial/campus-flora-explorer/releases/download/v1.5.0/CampusFloraExplorer.apk">⬇️ Download APK (v1.5.0)</a>
-      <a class="btn btn-ghost" href="https://github.com/tayhidofficial/campus-flora-explorer">View source code</a>
-    </div>
-    <div class="note">Android · Free for non-commercial use · <a href="https://github.com/tayhidofficial/campus-flora-explorer/releases/tag/v1.5.0" style="color:#fff">v1.5.0 release notes</a></div>
-  </div>
+<section id="features"><div class="wrap"><h2>Your campus, mapped plant by plant</h2>
+<p class="lead">Every mapped plant is an individual record linked to a verified species — Bangla, English and scientific names together.</p>
+<div class="grid">
+<div class="card"><div class="ic">🗺️</div><h3>Navigate to any plant</h3><p>Google-Maps-style walking navigation from your current location, with satellite, terrain and labelled map layers.</p></div>
+<div class="card"><div class="ic">🔍</div><h3>Search in three names</h3><p>Bangla (<span class="bn">কৃষ্ণচূড়া</span>), English (Krishnachura) or scientific name (<i>Delonix regia</i>).</p></div>
+<div class="card"><div class="ic">📷</div><h3>Identify from a photo</h3><p>Photo species suggestions with match percentage and reference photos, plus auto-filled botanical data.</p></div>
+<div class="card"><div class="ic">🌸</div><h3>Flowering now</h3><p>Which campus plants are in flower this month, from iNaturalist seasonality data — with notifications when a flowering season starts.</p></div>
+<div class="card"><div class="ic">📊</div><h3>Species statistics</h3><p>Interactive iNaturalist charts — seasonality, flowers &amp; fruits, leaves, sex — tap or drag any point to see its data.</p></div>
+<div class="card"><div class="ic">🌦️</div><h3>Live campus weather</h3><p>Temperature, wind, humidity, UV, AQI and geomagnetic Kp for your location, right on the home screen.</p></div>
+<div class="card"><div class="ic">📍</div><h3>Contribute a plant</h3><p>Sign in with Google or an email code, submit with up to 3 photos and a GPS point — verified plants join the map with your credit.</p></div>
+<div class="card"><div class="ic">🌿</div><h3>Bangla / English</h3><p>Full interface in <span class="bn">বাংলা</span> and English, made for the students of this campus first.</p></div>
 </div>
+<div class="status"><h3>Project status — v1.5.0</h3><p>Home statistics, campus map with navigation, plant database, notifications, weather, email-code and Google sign-in, photo submissions and verified approval are live. Approved plants come from the online database so every phone sees the same map; offline, the app shows its labelled cache. A clearly-marked sample dataset ships while real plant data is collected gradually on campus. Plant pages fetch authentic information from GBIF, Wikipedia, iNaturalist and POWO with source links. Follow progress on <a href="https://github.com/tayhidofficial/campus-flora-explorer">GitHub</a> · <a href="https://github.com/tayhidofficial/campus-flora-explorer/releases/tag/v1.5.0">v1.5.0 release notes</a>.</p></div>
+</div></section>
 
-<section id="features">
-  <div class="wrap">
-    <h2>Your campus, mapped plant by plant</h2>
-    <p class="lead">Every mapped plant is an individual record linked to a verified
-      species — with Bangla, English and scientific names.</p>
-    <div class="grid">
-      <div class="card"><div class="icon">🗺️</div><h3>Navigate to any plant</h3>
-        <p>Tap a marker, see the distance, and follow the walking route from your
-        current location — with satellite and normal map layers.</p></div>
-      <div class="card"><div class="icon">🔍</div><h3>Search in three names</h3>
-        <p>Find plants by Bangla name (<span class="bn">কৃষ্ণচূড়া</span>), English name
-        (Krishnachura) or scientific name (<i>Delonix regia</i>).</p></div>
-      <div class="card"><div class="icon">✅</div><h3>Verified botanical data</h3>
-        <p>Family, habit, flowering and fruiting seasons, native status — collected
-        in the field and verified, not scraped.</p></div>
-      <div class="card"><div class="icon">🌸</div><h3>Flowering now</h3>
-        <p>See which campus plants are in flower this month and plan your walk
-        around the season.</p></div>
-      <div class="card"><div class="icon">📍</div><h3>Submit a plant</h3>
-        <p>Create a profile with a 6-digit email code (or skip and browse),
-        then submit a plant with up to 3 photos, GPS point, landmark,
-        quantity and condition.</p></div>
-      <div class="card"><div class="icon">🛡️</div><h3>Admin-approved, with credit</h3>
-        <p>Submissions go to the online database and stay pending until the
-        admin (the campus verifier) approves them. Approved plants appear on
-        every phone's map with “Added by: name, department” credit. Track
-        status and review feedback in My Contributions.</p></div>
-      <div class="card"><div class="icon">☁️</div><h3>Online database, offline-friendly</h3>
-        <p>Approved plants live in an online database (Supabase), so every
-        phone sees the same map. Offline, the app shows its last cached data
-        — labelled as cached — and submissions made offline sync
-        automatically when the network returns.</p></div>
-      <div class="card"><div class="icon">🌿</div><h3>Bangla / English</h3>
-        <p>Full interface in <span class="bn">বাংলা</span> and English, made for the
-        students of this campus first.</p></div>
-    </div>
-  </div>
-</section>
+<section id="screens"><div class="wrap"><h2>Current app interface</h2>
+<p class="lead">Home, satellite map and plant details — real screenshots from the app.</p>
+<figure class="shot"><img src="assets/main-interface.jpg" alt="Campus Flora Explorer current interface: Home, Map and Plant details screens" loading="lazy">
+<figcaption>Campus Flora Explorer v1.5.0 · Home · Map · Plant details</figcaption></figure></div></section>
 
-<section id="how">
-  <div class="wrap">
-    <h2>How it works</h2>
-    <div class="steps">
-      <div class="step"><div class="num">1</div><h3>Open the campus map</h3>
-        <p>Plant markers across Government Edward College, coloured by habit —
-        tree, shrub, herb.</p></div>
-      <div class="step"><div class="num">2</div><h3>Search or tap a plant</h3>
-        <p>Filter by flowering season or habit, then open the plant card for
-        names, family and distance.</p></div>
-      <div class="step"><div class="num">3</div><h3>Navigate on foot</h3>
-        <p>Follow the route to the real plant, read its story, and learn the
-        campus flora where it grows.</p></div>
-      <div class="step"><div class="num">4</div><h3>Contribute a plant</h3>
-        <p>Found a plant that is not mapped yet? Sign up with an email code
-        and submit it with photos — once the admin approves it, it joins the
-        map with your credit.</p></div>
-    </div>
-    <div class="status">
-      <h3>Project status — v1.5.0 released</h3>
-      <p>Home statistics, campus map with navigation, plant database, favorites,
-        email-code accounts, photo submissions and admin approval are live. Approved
-        plants now come from the online database (Supabase), so submissions
-        sync between phones; offline, the app falls back to its labelled
-        cache and queues new submissions to sync later. The app also ships
-        with a clearly-marked sample dataset while real plant data is
-        collected gradually on campus and verified by the maintainer. Plant
-        pages fetch authentic information from GBIF, Wikipedia and
-        iNaturalist with source links. Follow progress, report issues or contribute on
-        <a href="https://github.com/tayhidofficial/campus-flora-explorer">GitHub</a>.</p>
-    </div>
-  </div>
-</section>
+<section id="developer"><div class="wrap"><h2>Developer</h2>
+<div class="dev">
+<div class="dev-head"><img class="holo" src="assets/developer.png" alt="Md Tayhid Hasan">
+<h3>Md Tayhid Hasan</h3><div class="handle">@tayhidofficial</div><div>Developer • Bangladesh</div></div>
+<div class="dev-body">
+<div class="bio">Developer from Bangladesh, combining Botany and Computer Science &amp; Technology to document campus plant diversity and turn the campus into a living botanical classroom.</div>
+<div class="socials">
+<a href="https://github.com/tayhidofficial"><img src="assets/icon-github.png" alt="">GitHub</a>
+<a href="https://www.linkedin.com/in/tayhidofficial"><img src="assets/icon-linkedin.png" alt="">LinkedIn</a>
+<a href="https://orcid.org/0009-0000-3300-8736"><img src="assets/icon-orcid.png" alt="">ORCID</a>
+<a href="https://tayhidofficial.github.io"><img src="assets/icon-portfolio.png" alt="">Portfolio</a>
+</div>
+<div class="ver"><b>Campus Flora Explorer&nbsp; v1.5.0</b><span>Free • Source Available • No Ads</span></div>
+<div class="copy">© 2026 Md Tayhid Hasan</div>
+</div></div></div></section>
 
-<section id="screens">
-  <div class="wrap">
-    <h2>App screens</h2>
-    <p class="lead">Design sample for v1 — Home statistics, campus map, plant
-      details and field collection.</p>
-    <figure class="shot">
-      <img src="assets/main-interface.jpg" alt="Campus Flora Explorer UI design sample showing splash, campus selection, home statistics, campus map, plant details and profile screens" loading="lazy">
-      <figcaption>UI design sample v1 · Campus Flora Explorer</figcaption>
-    </figure>
-  </div>
-</section>
-
-<section id="developer">
-  <div class="wrap">
-    <h2>Developer</h2>
-    <div class="dev">
-      <div class="avatar">TH</div>
-      <div>
-        <h3>Md Tayhid Hasan</h3>
-        <p>Developer from Bangladesh combining Botany and Computer Science
-          &amp; Technology. Creator of GPS Camera Pro. Building Campus Flora
-          Explorer to document the plant diversity of Government Edward College,
-          Pabna — and to turn the campus into a living botanical classroom.</p>
-        <div class="socials">
-          <a href="https://github.com/tayhidofficial">GitHub · @tayhidofficial</a>
-          <a href="https://www.linkedin.com/in/tayhidofficial">LinkedIn · @tayhidofficial</a>
-          <a href="https://orcid.org/0009-0000-3300-8736">ORCID · 0009-0000-3300-8736</a>
-        </div>
-      </div>
-    </div>
-  </div>
-</section>
-
-<footer>
-  <div class="wrap">
-    <p><b>Campus Flora Explorer</b> · Government Edward College, Pabna</p>
-    <p style="margin-top:8px">Licensed under the
-      <a href="https://github.com/tayhidofficial/campus-flora-explorer/blob/main/LICENSE.md">PolyForm Noncommercial License 1.0.0</a>
-      — free for non-commercial use with credit to Md Tayhid Hasan.
-      Commercial use requires prior written permission.</p>
-    <p style="margin-top:8px">© 2026 Md Tayhid Hasan · Map data © OpenStreetMap contributors · Satellite imagery © Esri</p>
-  </div>
-</footer>
-
-</body>
-</html>
+<footer><div class="wrap"><p><b>Campus Flora Explorer</b> · Government Edward College, Pabna</p>
+<p style="margin-top:8px">Licensed under the <a href="https://github.com/tayhidofficial/campus-flora-explorer/blob/main/LICENSE.md">PolyForm Noncommercial License 1.0.0</a> — free for non-commercial use with credit to Md Tayhid Hasan. Commercial use requires prior written permission.</p>
+<p style="margin-top:8px">© 2026 Md Tayhid Hasan · Map data © OpenStreetMap contributors · © CARTO · Satellite imagery © Esri · Weather © Open-Meteo</p></div></footer>
+</body></html>
