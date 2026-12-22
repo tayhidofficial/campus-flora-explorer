@@ -10,7 +10,6 @@ import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
-import 'package:image_cropper/image_cropper.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 import 'package:sensors_plus/sensors_plus.dart';
@@ -21,6 +20,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'models.dart';
 import 'plant_info_service.dart';
 import 'plant_repository.dart';
+import 'push_notifications.dart';
 import 'seed_data.dart';
 import 'supabase_config.dart';
 
@@ -34,10 +34,11 @@ Future<void> main() async {
   } catch (_) {
     // Never block the app on backend setup: cached/sample data still opens.
   }
+  initPushNotifications();
   runApp(const FloraApp());
 }
 
-const String kAppVersion = '1.6.0';
+const String kAppVersion = '1.7.0';
 /// True while turn-by-turn navigation runs: shell hides bottom nav.
 final ValueNotifier<bool> kNavigationActive = ValueNotifier<bool>(false);
 
@@ -110,8 +111,11 @@ const List<String> kLandmarks = [
   'Kamal Uddin Math',
   'Main Campus',
   'Main Gate',
+  'Pond - Botany',
+  'Pond - Economics',
   "Principal's Residence",
   'Shaheed Minar',
+  'SM Hall',
   'Others',
 ];
 
@@ -393,7 +397,8 @@ class L {
     'liveData': ['Live data from the online database', 'অনলাইন ডাটাবেস থেকে সরাসরি ডেটা'],
     'offlineCached': ['Offline — showing last cached online data', 'অফলাইন — সর্বশেষ সংরক্ষিত অনলাইন ডেটা দেখানো হচ্ছে'],
     'sampleSeedComing': ['Sample seed data — field data coming', 'নমুনা ডেটা — মাঠের ডেটা আসছে'],
-    'exploreGreenCampus': ['Explore your green campus', 'আপনার সবুজ ক্যাম্পাস ঘুরে দেখুন'],
+    'exploreGreenCampus': ['Explore your campus', 'আপনার ক্যাম্পাস ঘুরে দেখুন'],
+    'govtEdwardShort': ['Govt. Edward College, Pabna', 'সরকারি এডওয়ার্ড কলেজ, পাবনা'],
     'mapSearchNavigate': ['Map, search and navigate to every plant', 'প্রতিটি গাছ মানচিত্রে খুঁজুন ও পৌঁছান'],
     'weatherTemp': ['Temperature', 'তাপমাত্রা'],
     'weatherWind': ['Wind speed', 'বাতাসের গতি'],
@@ -656,6 +661,7 @@ class L {
     'noContributorPhoto': ['No contributor photo yet', 'এখনো অবদানকারীর ছবি নেই'],
     'noReferencePhoto': ['No reference photo found', 'রেফারেন্স ছবি পাওয়া যায়নি'],
     'origin': ['Origin', 'উৎপত্তি'],
+    'done': ['Done', 'সম্পন্ন'],
     'cropPhoto': ['Crop photo (4:3)', 'ছবি ক্রপ করুন (4:3)'],
     'cropCancelled': ['Crop cancelled — photo not added', 'ক্রপ বাতিল — ছবি যোগ করা হয়নি'],
     'photoTooLarge': ['Photo is still over 1 MB and was not added', 'ছবিটি এখনো ১ MB-এর বেশি, যোগ করা হয়নি'],
@@ -822,6 +828,15 @@ class AppData {
   });
 
   L get l => L(lang);
+  AppData copyWithLang(int newLang) => AppData(
+      lang: newLang, plants: plants, species: species,
+      speciesOf: speciesOf, favorites: favorites, profile: profile,
+      isSignedIn: isSignedIn, isAdmin: isAdmin, dataSource: dataSource,
+      queuedCount: queuedCount, myPlants: myPlants, myReports: myReports,
+      adminPlants: adminPlants, adminReports: adminReports, repo: repo,
+      onLangChange: onLangChange, onToggleFavorite: onToggleFavorite,
+      onRefresh: onRefresh, onAuthChanged: onAuthChanged,
+      onResetCampus: onResetCampus);
   int get attentionCount =>
       myPlants.where((p) => p.isNeedAttention || (p.isRejected && !isRejectedExpired(p))).length +
       myReports
@@ -2999,10 +3014,14 @@ class _DailyProfileHeaderState extends State<_DailyProfileHeader> {
   Future<String?> _resolve() async {
     final data = widget.data;
     // Favourite plant: fixed header photo, never random.
-    final fav = data.profile?.favouritePlant ?? '';
+    final fav = (data.profile?.favouritePlant ?? '').trim().toLowerCase();
     if (fav.isNotEmpty) {
       for (final sp in data.species) {
-        if (sp.scientificName == fav) {
+        if (sp.scientificName.toLowerCase() == fav ||
+            sp.englishName.toLowerCase() == fav ||
+            sp.banglaName.toLowerCase() == fav ||
+            fav.contains(sp.scientificName.toLowerCase()) ||
+            fav.contains(sp.englishName.toLowerCase())) {
           final url = await SpeciesImage.imageUrl(sp, data.lang);
           if (url.isNotEmpty) return url;
         }
@@ -3164,7 +3183,7 @@ class _ProfilePageState extends State<ProfilePage> {
                 builder: (_) => ContributionsPage(
                     data: widget.data, statusFilter: filter))),
             child: Container(
-              padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 4),
+              padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(18),
                 border: Border.all(color: const Color(0xFFDCE8DC)),
@@ -3173,7 +3192,7 @@ class _ProfilePageState extends State<ProfilePage> {
                 children: [
                   Text('$value',
                       style: const TextStyle(
-                          fontSize: 26,
+                          fontSize: 23,
                           fontWeight: FontWeight.bold,
                           color: kGreen700)),
                   const SizedBox(height: 2),
@@ -3304,9 +3323,9 @@ class _ProfilePageState extends State<ProfilePage> {
           Stack(
             children: [
               Padding(
-                padding: const EdgeInsets.only(bottom: 38),
+                padding: const EdgeInsets.only(bottom: 30),
                 child: SizedBox(
-                  height: 312,
+                  height: 300,
                   width: double.infinity,
                   child: Stack(
                     fit: StackFit.expand,
@@ -3373,7 +3392,7 @@ class _ProfilePageState extends State<ProfilePage> {
                             if (_badgeText(data).isNotEmpty)
                               Container(
                                 padding: const EdgeInsets.symmetric(
-                                    horizontal: 16, vertical: 6),
+                                    horizontal: 14, vertical: 4),
                                 decoration: BoxDecoration(
                                   color: kGreen900.withOpacity(0.65),
                                   borderRadius: BorderRadius.circular(999),
@@ -3840,7 +3859,16 @@ class _NotificationsPageState extends State<NotificationsPage> {
                         ),
                       ],
                     ),
-                    trailing: const Icon(Icons.chevron_right),
+                    trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+          IconButton(
+            icon: const Icon(Icons.navigation, color: kGreen700),
+            tooltip: widget.data.l.t('navigate'),
+            onPressed: () => Navigator.of(context).push(_SmoothRoute(
+                builder: (_) => MapPage(
+                    data: widget.data, initialTarget: p, exactTarget: true))),
+          ),
+          const Icon(Icons.chevron_right),
+        ]),
                     onTap: () => Navigator.of(context).push(_SmoothRoute(
                         builder: (_) =>
                             PlantDetailsPage(data: data, plant: p))),
@@ -4092,8 +4120,11 @@ class HeroWeatherLine extends StatefulWidget {
   final L l;
   final LatLng? position;
   final AppData data;
+  final bool gridOnly;
+  final bool effectOnly;
   const HeroWeatherLine(
-      {super.key, required this.l, required this.data, this.position});
+      {super.key, required this.l, required this.data, this.position,
+       this.gridOnly = false, this.effectOnly = false});
   @override
   State<HeroWeatherLine> createState() => _HeroWeatherLineState();
 }
@@ -4189,12 +4220,12 @@ class _HeroWeatherLineState extends State<HeroWeatherLine> {
     return Tooltip(
       message: label,
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(icon, size: 17, color: const Color(0xFFB6FF7A)),
+        Icon(icon, size: 19, color: const Color(0xFFB6FF7A)),
         const SizedBox(width: 3),
         Text(value,
             style: const TextStyle(
                 color: Colors.white,
-                fontSize: 13.5,
+                fontSize: 15,
                 fontWeight: FontWeight.w800)),
       ]),
     );
@@ -4206,58 +4237,65 @@ class _HeroWeatherLineState extends State<HeroWeatherLine> {
     final w = _w;
     String fmt(String key, int digits, String unit) =>
         w?[key] == null ? '--$unit' : '${w![key]!.toStringAsFixed(digits)}$unit';
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            _item(Icons.thermostat, l.t('weatherTemp'), fmt('temp', 1, '°C')),
-            const SizedBox(width: 10),
-            _item(Icons.air, l.t('weatherWind'), fmt('wind', 0, ' km/h')),
-            const SizedBox(width: 10),
-            _item(Icons.water_drop, l.t('weatherHumidity'),
-                fmt('humidity', 0, '%')),
-            const SizedBox(width: 10),
-            _item(
-                Icons.explore,
-                l.t('magneticField'),
-                _microTesla == null
-                    ? '-- μT'
-                    : '${_microTesla!.toStringAsFixed(1)} μT'),
-            const SizedBox(width: 10),
-            _item(Icons.wb_sunny, l.t('weatherUv'), 'UV ${fmt('uv', 1, '')}'),
-            const SizedBox(width: 10),
-            _item(Icons.masks, l.t('weatherAqi'), 'AQI ${fmt('aqi', 0, '')}'),
-          ]),
-        ),
-        const SizedBox(height: 3),
-        Row(children: [
-          Expanded(
-            child: Text(l.t(weatherEffectKey(w)),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                    color: Color(0xFFD9F99D),
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700)),
-          ),
-          InkWell(
-            onTap: () => Navigator.of(context).push(_SmoothRoute(
-                builder: (_) => WeatherDashboardPage(
-                    data: widget.data, position: widget.position))),
-            borderRadius: BorderRadius.circular(99),
-            child: const Padding(
-              padding: EdgeInsets.all(3),
-              child: Icon(Icons.info_outline,
-                  size: 19, color: Color(0xFFB6FF7A)),
-            ),
-          ),
-        ]),
-      ],
+    final items = <Widget>[
+      _item(Icons.thermostat, l.t('weatherTemp'), fmt('temp', 1, '°C')),
+      _item(Icons.air, l.t('weatherWind'), fmt('wind', 0, ' km/h')),
+      _item(Icons.water_drop, l.t('weatherHumidity'), fmt('humidity', 0, '%')),
+      _item(Icons.explore, l.t('magneticField'),
+          _microTesla == null ? '-- μT' : '${_microTesla!.toStringAsFixed(1)} μT'),
+      _item(Icons.wb_sunny, l.t('weatherUv'), 'UV ${fmt('uv', 1, '')}'),
+      _item(Icons.masks, l.t('weatherAqi'), 'AQI ${fmt('aqi', 0, '')}'),
+    ];
+    final grid = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.14),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.white.withOpacity(0.35)),
+      ),
+      child: Column(children: [
+        Row(children: [for (var i = 0; i < 3; i++) Expanded(child: items[i])]),
+        const SizedBox(height: 6),
+        Row(children: [for (var i = 3; i < 6; i++) Expanded(child: items[i])]),
+      ]),
     );
+    final effect = Row(children: [
+      Expanded(
+        child: Text(l.t(weatherEffectKey(w)),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+                color: widget.effectOnly ? kGreen800 : const Color(0xFFD9F99D),
+                fontSize: 13,
+                fontWeight: FontWeight.w800)),
+      ),
+      InkWell(
+        onTap: () => Navigator.of(context).push(_SmoothRoute(
+            builder: (_) => WeatherDashboardPage(
+                data: widget.data, position: widget.position))),
+        borderRadius: BorderRadius.circular(99),
+        child: Padding(
+          padding: const EdgeInsets.all(3),
+          child: Icon(Icons.info_outline,
+              size: 20,
+              color: widget.effectOnly ? kGreen700 : const Color(0xFFB6FF7A)),
+        ),
+      ),
+    ]);
+    if (widget.gridOnly) return grid;
+    if (widget.effectOnly) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+        decoration: BoxDecoration(
+            color: Colors.white.withOpacity(0.88),
+            borderRadius: BorderRadius.circular(99)),
+        child: effect);
+    }
+    return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [grid, const SizedBox(height: 4), effect]);
   }
+
 }
 
 /// Real-time weather dashboard (ℹ on the hero): every live value
@@ -4500,10 +4538,11 @@ class _HomePageState extends State<HomePage> {
     final month = DateTime.now().month;
     // Flowering now = iNaturalist Flowers data for this month;
     // seed months only until that data arrives / when offline.
+    // Strict: only species iNaturalist shows flowering THIS month.
+    // Until that data arrives (or offline with no cache) show none,
+    // never out-of-season plants.
     final flowering = _floweringSpeciesIds == null
-        ? data.plants
-            .where((p) => data.speciesOf(p).floweringIn(month))
-            .toList()
+        ? <Plant>[]
         : data.plants
             .where((p) => _floweringSpeciesIds!.contains(p.speciesId))
             .toList();
@@ -4524,9 +4563,14 @@ class _HomePageState extends State<HomePage> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Campus Flora Explorer',
-                style:
-                    TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+            const FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text('Campus Flora Explorer',
+                  maxLines: 1,
+                  style: TextStyle(
+                      fontSize: 16.5, fontWeight: FontWeight.bold)),
+            ),
             Text(l.t('govtEdwardCollegePabna'),
                 style:
                     const TextStyle(fontSize: 12, color: Colors.white70)),
@@ -4560,7 +4604,7 @@ class _HomePageState extends State<HomePage> {
             Stack(
               children: [
                 Padding(
-                  padding: const EdgeInsets.only(bottom: 34),
+                  padding: const EdgeInsets.only(bottom: 64),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(26),
                     child: Stack(
@@ -4623,7 +4667,7 @@ class _HomePageState extends State<HomePage> {
                                     const SizedBox(height: 3),
                                     // College name once, in the
                                     // selected language only.
-                                    Text(l.t('govtEdwardCollegePabna'),
+                                    Text(l.t('govtEdwardShort'),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
@@ -4632,7 +4676,7 @@ class _HomePageState extends State<HomePage> {
                                             height: 1.15,
                                             fontWeight: FontWeight.w700)),
                                     const SizedBox(height: 7),
-                                    HeroWeatherLine(l: l, data: data, position: _myPos),
+                                    HeroWeatherLine(l: l, data: data, position: _myPos, gridOnly: true),
                                   ],
                                 ),
                               ),
@@ -4691,6 +4735,13 @@ class _HomePageState extends State<HomePage> {
                       ],
                     ),
                   ),
+                ),
+                Positioned(
+                  left: 6,
+                  right: 6,
+                  bottom: 72,
+                  child: HeroWeatherLine(
+                      l: l, data: data, position: _myPos, effectOnly: true),
                 ),
                 Positioned(
                   left: 2,
@@ -5263,10 +5314,27 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
         setState(() => _myPos = LatLng(last.latitude, last.longitude));
         if (move) _animatedMove(_myPos!, 17.5);
       }
-      final pos = await Geolocator.getCurrentPosition(
-          locationSettings: const LocationSettings(accuracy: LocationAccuracy.medium, timeLimit: Duration(seconds: 8)));
-      if (!mounted) return last != null;
-      setState(() { _myPos = LatLng(pos.latitude, pos.longitude); if (pos.heading >= 0) _heading = pos.heading; });
+      Position? pos;
+      for (final settings in const [
+        LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 12)),
+        LocationSettings(accuracy: LocationAccuracy.medium, timeLimit: Duration(seconds: 10)),
+        LocationSettings(accuracy: LocationAccuracy.low, timeLimit: Duration(seconds: 8)),
+      ]) {
+        try {
+          pos = await Geolocator.getCurrentPosition(locationSettings: settings);
+          break;
+        } catch (_) {
+          pos = null; // retry with a looser fix instead of failing
+        }
+      }
+      if (!mounted) return last != null || pos != null;
+      if (pos == null) {
+        if (last == null && mounted) {
+          snack(context, widget.data.l.t('couldNotGetGps'));
+        }
+        return last != null;
+      }
+      setState(() { _myPos = LatLng(pos!.latitude, pos.longitude); if (pos.heading >= 0) _heading = pos.heading; });
       if (move) _animatedMove(_myPos!, 17.5);
       return true;
     } catch (_) {
@@ -5500,16 +5568,18 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
       _arrivedShown = false;
       _lastReroute = DateTime.now();
     });
+    try {
+      _animatedMove(_myPos!, 18.0,
+          duration: const Duration(milliseconds: 800));
+    } catch (_) {}
     _posSub = Geolocator.getPositionStream(
       locationSettings: const LocationSettings(
         accuracy: LocationAccuracy.high,
-        distanceFilter: 3,
+        distanceFilter: 2,
       ),
     ).listen(
       _onNavPosition,
-      onError: (_) {
-        if (mounted) snack(context, widget.data.l.t('couldNotGetGps'));
-      },
+      onError: (_) {}, // transient GPS drop: keep last fix, stream recovers
     );
     // Immediate check in case we are already at the plant.
     final here = _myPos!;
@@ -5525,6 +5595,19 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
       speed: 0,
       speedAccuracy: 0,
     ));
+  }
+
+  double _routeArrowAngle() {
+    if (_routePoints.length < 2) return 0;
+    final a = _routePoints[_routePoints.length - 2];
+    final b = _routePoints.last;
+    final bearing = math.atan2(
+        (b.longitude - a.longitude) *
+            math.cos(a.latitude * math.pi / 180),
+        b.latitude - a.latitude);
+    // Icon points up; map rotation compensates so arrow stays
+    // glued to the pin centre pointing along the route.
+    return bearing + _mapRotation * math.pi / 180;
   }
 
   double _remainingAlongRoute(LatLng here, Plant dest) {
@@ -5563,7 +5646,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
     setState(() {
       _myPos = here;
       _origin = here; // line end stays glued to the user
-      if (pos.heading >= 0 && pos.speed > 0.5) _heading = pos.heading;
+      if (pos.heading >= 0 && (pos.speed > 0.3 || pos.headingAccuracy > 0 && pos.headingAccuracy < 30)) _heading = pos.heading;
       _remainingM = remaining;
       _remainingS = remaining / 1.25;
       if (_routeFallback) {
@@ -5584,8 +5667,17 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
       }
     });
     try {
-      _animatedMove(here, math.max(_controller.camera.zoom, 17.0),
+      _animatedMove(here, math.max(_controller.camera.zoom, 18.0),
           duration: const Duration(milliseconds: 700));
+      // Heading-up: map rotates with the phone so the road ahead
+      // always points straight up, like Google Maps navigation.
+      final target = -_heading;
+      var delta = (target - _controller.camera.rotation) % 360;
+      if (delta > 180) delta -= 360;
+      if (delta < -180) delta += 360;
+      if (delta.abs() > 2) {
+        _controller.rotate(_controller.camera.rotation + delta * 0.35);
+      }
     } catch (_) {}
     if (toDest <= 5 && !_arrivedShown) {
       _arrivedShown = true;
@@ -5625,6 +5717,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
   }
 
   void _stopActive() {
+    try { _resetNorth(); } catch (_) {}
     _posSub?.cancel();
     _posSub = null;
     kNavigationActive.value = false;
@@ -5915,6 +6008,21 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
                     points: _routePoints,
                     strokeWidth: 6,
                     color: Colors.blue.shade700,
+                  ),
+                ]),
+              if (_navigating && _routePoints.length > 1 && _selected != null)
+                MarkerLayer(markers: [
+                  Marker(
+                    point: LatLng(_selected!.lat, _selected!.lng),
+                    width: 30,
+                    height: 30,
+                    child: IgnorePointer(
+                      child: Transform.rotate(
+                        angle: _routeArrowAngle(),
+                        child: const Icon(Icons.arrow_drop_up,
+                            size: 30, color: Colors.blue),
+                      ),
+                    ),
                   ),
                 ]),
               MarkerLayer(
@@ -6690,45 +6798,100 @@ class _CollegeInfoPageState extends State<CollegeInfoPage> {
                   padding: const EdgeInsets.all(24),
                   child: Text(l.t('couldNotLoadInfo'),
                       textAlign: TextAlign.center)))
-              : ListView(padding: const EdgeInsets.all(16), children: [
-                  if (_image.isNotEmpty)
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(18),
-                      child: Image.network(_image,
-                          height: 210, width: double.infinity,
+              : ListView(padding: EdgeInsets.zero, children: [
+                  Stack(children: [
+                    if (_image.isNotEmpty)
+                      Image.network(_image,
+                          height: 240, width: double.infinity,
                           fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) =>
-                              const SizedBox.shrink()),
-                    ),
-                  const SizedBox(height: 14),
-                  Text(_title,
-                      style: const TextStyle(
-                          fontSize: 23, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 4),
-                  Text(l.t('govtEdwardCollegePabna'),
-                      style: const TextStyle(color: Colors.black54)),
-                  const SizedBox(height: 14),
-                  for (final para in _extract.split(RegExp(r'\n+')))
-                    if (para.trim().isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: Text(para.trim(),
-                            style: const TextStyle(
-                                fontSize: 15.5, height: 1.55)),
+                          errorBuilder: (_, __, ___) => Image.asset(
+                              'assets/images/welcome_bg.webp',
+                              height: 240, width: double.infinity,
+                              fit: BoxFit.cover))
+                    else
+                      Image.asset('assets/images/welcome_bg.webp',
+                          height: 240, width: double.infinity,
+                          fit: BoxFit.cover),
+                    Positioned.fill(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Colors.transparent,
+                              kGreen900.withOpacity(0.88),
+                            ],
+                          ),
+                        ),
                       ),
-                  const Divider(),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.public, color: kGreen700),
-                    title: Text(l.t('sourceWikipedia')),
-                    subtitle: Text(_url),
-                    trailing: const Icon(Icons.open_in_new),
-                    onTap: () =>
-                        openLink(context, _url, lang: widget.data.lang),
+                    ),
+                    Positioned(
+                      left: 18, right: 18, bottom: 16,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(_title,
+                              style: const TextStyle(
+                                  color: Colors.white, fontSize: 24,
+                                  fontWeight: FontWeight.bold, height: 1.15)),
+                          const SizedBox(height: 4),
+                          Text(l.t('govtEdwardCollegePabna'),
+                              style: const TextStyle(
+                                  color: Color(0xFFB6FF7A), fontSize: 14,
+                                  fontWeight: FontWeight.w700)),
+                        ],
+                      ),
+                    ),
+                  ]),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+                    child: Wrap(spacing: 8, runSpacing: 8, children: [
+                      Chip(avatar: const Icon(Icons.school, size: 18),
+                          label: Text(l.t('collegeInfo'))),
+                      const Chip(avatar: Icon(Icons.location_on, size: 18),
+                          label: Text('Pabna, Bangladesh')),
+                      Chip(avatar: const Icon(Icons.eco, size: 18),
+                          label: const Text('Campus Flora Explorer')),
+                    ]),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(children: [
+                      for (var i = 0;
+                          i < _extract.split(RegExp(r'\n+')).length;
+                          i++)
+                        if (_extract.split(RegExp(r'\n+'))[i].trim().isNotEmpty)
+                          Container(
+                            width: double.infinity,
+                            margin: const EdgeInsets.only(bottom: 12),
+                            padding: const EdgeInsets.all(16),
+                            decoration: BoxDecoration(
+                              color: i == 0 ? kGreen100 : Colors.white,
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(color: const Color(0xFFDCE8DC)),
+                            ),
+                            child: Text(
+                                _extract.split(RegExp(r'\n+'))[i].trim(),
+                                style: TextStyle(
+                                    fontSize: i == 0 ? 16 : 15,
+                                    height: 1.6,
+                                    fontWeight: i == 0
+                                        ? FontWeight.w600
+                                        : FontWeight.normal)),
+                          ),
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                            backgroundColor: kGreen700,
+                            minimumSize: const Size.fromHeight(50)),
+                        onPressed: () =>
+                            openLink(context, _url, lang: widget.data.lang),
+                        icon: const Icon(Icons.public),
+                        label: Text(l.t('sourceWikipedia')),
+                      ),
+                    ]),
                   ),
                 ]),
-    );
-  }
 }
 
 /// Suggestion details: compare the suggested species with your
@@ -7062,11 +7225,10 @@ class _PlantDetailsPageState extends State<PlantDetailsPage> {
                   return;
                 }
                 if (!context.mounted) return;
-                final ok = await showReportDialog(context, data, p);
-                if (ok && context.mounted) {
-                  snack(context, l.t('reportSubmitted'));
-                  data.onRefresh();
-                }
+                await Navigator.of(context).push(_SmoothRoute(
+                    builder: (_) => AddPlantPage(
+                        data: data, editing: p, suggestEdit: true)));
+                if (context.mounted) data.onRefresh();
               },
               icon: const Icon(Icons.flag_outlined),
               label: Text(l.t('report')),
@@ -8365,14 +8527,202 @@ class _PickMapPageState extends State<_PickMapPage> {
   }
 }
 
+/// Crop page with bottom controls: ✕ cancel and ✓ done sit in the
+/// bottom bar beside 1:1 / 3:4 ratio choices; title stays on top.
+class _CropPage extends StatefulWidget {
+  final String path;
+  final AppData data;
+  const _CropPage({required this.path, required this.data});
+  @override
+  State<_CropPage> createState() => _CropPageState();
+}
+
+class _CropPageState extends State<_CropPage> {
+  double _aspect = 0.75; // 3:4 portrait default
+  double _scale = 1;
+  double _baseScale = 1;
+  Offset _offset = Offset.zero;
+  Offset _baseOffset = Offset.zero;
+  Offset _focalStart = Offset.zero;
+  ui.Image? _image;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _decode();
+  }
+
+  Future<void> _decode() async {
+    try {
+      final codec = await ui.instantiateImageCodec(
+          await File(widget.path).readAsBytes());
+      final frame = await codec.getNextFrame();
+      if (mounted) setState(() => _image = frame.image);
+    } catch (_) {
+      if (mounted) Navigator.of(context).pop(widget.path);
+    }
+  }
+
+  Future<void> _done(Size frame) async {
+    final img = _image;
+    if (img == null || _busy) return;
+    setState(() => _busy = true);
+    try {
+      final dispW = frame.width * _scale;
+      final dispH = dispW * img.height / img.width;
+      // Frame rect relative to displayed image top-left.
+      var fx = (dispW - frame.width) / 2 - _offset.dx;
+      var fy = (dispH - frame.height) / 2 - _offset.dy;
+      final k = img.width / dispW;
+      var src = Rect.fromLTWH(fx * k, fy * k, frame.width * k, frame.height * k);
+      src = src.intersect(
+          Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()));
+      final outW = src.width.round().clamp(1, 1600);
+      final outH = (outW / _aspect).round().clamp(1, 2133);
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      canvas.drawImageRect(
+          img, src, Rect.fromLTWH(0, 0, outW.toDouble(), outH.toDouble()),
+          Paint()..filterQuality = FilterQuality.high);
+      final picture = recorder.endRecording();
+      final rendered = await picture.toImage(outW, outH);
+      final bytes =
+          await rendered.toByteData(format: ui.ImageByteFormat.png);
+      final out =
+          '${Directory.systemTemp.path}/cfe_crop_${DateTime.now().millisecondsSinceEpoch}.png';
+      await File(out).writeAsBytes(bytes!.buffer.asUint8List());
+      if (mounted) Navigator.of(context).pop(out);
+    } catch (_) {
+      if (mounted) Navigator.of(context).pop(widget.path);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = widget.data.l;
+    final img = _image;
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: kGreen800,
+        title: Text(l.t('cropPhoto')),
+        automaticallyImplyLeading: false,
+      ),
+      body: img == null
+          ? const Center(child: CircularProgressIndicator(color: Colors.white))
+          : LayoutBuilder(builder: (context, cons) {
+              var frameW = cons.maxWidth - 32;
+              var frameH = frameW / _aspect;
+              final maxH = cons.maxHeight - 130;
+              if (frameH > maxH) {
+                frameH = maxH;
+                frameW = frameH * _aspect;
+              }
+              final frame = Size(frameW, frameH);
+              final dispW = frameW * _scale;
+              final dispH = dispW * img.height / img.width;
+              return Column(children: [
+                Expanded(
+                  child: Center(
+                    child: GestureDetector(
+                      onScaleStart: (d) {
+                        _baseScale = _scale;
+                        _baseOffset = _offset;
+                        _focalStart = d.focalPoint;
+                      },
+                      onScaleUpdate: (d) => setState(() {
+                        _scale = (_baseScale * d.scale).clamp(1.0, 4.0);
+                        _offset = _baseOffset + (d.focalPoint - _focalStart);
+                      }),
+                      child: SizedBox(
+                        width: frameW,
+                        height: frameH,
+                        child: ClipRect(
+                          child: Stack(children: [
+                            Positioned(
+                              left: (frameW - dispW) / 2 + _offset.dx,
+                              top: (frameH - dispH) / 2 + _offset.dy,
+                              child: Image.file(File(widget.path),
+                                  width: dispW, height: dispH,
+                                  fit: BoxFit.cover),
+                            ),
+                            Positioned.fill(
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  border: Border.all(
+                                      color: Colors.white, width: 2),
+                                ),
+                              ),
+                            ),
+                          ]),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.close,
+                              color: Colors.white, size: 30),
+                          tooltip: l.t('cancel'),
+                          onPressed: () => Navigator.of(context).pop(),
+                        ),
+                        Row(children: [
+                          ChoiceChip(
+                            label: const Text('1:1'),
+                            selected: _aspect == 1,
+                            onSelected: (_) =>
+                                setState(() { _aspect = 1; _offset = Offset.zero; _scale = 1; }),
+                          ),
+                          const SizedBox(width: 8),
+                          ChoiceChip(
+                            label: const Text('3:4'),
+                            selected: _aspect == 0.75,
+                            onSelected: (_) =>
+                                setState(() { _aspect = 0.75; _offset = Offset.zero; _scale = 1; }),
+                          ),
+                        ]),
+                        IconButton(
+                          icon: _busy
+                              ? const SizedBox(
+                                  width: 26, height: 26,
+                                  child: CircularProgressIndicator(
+                                      color: Colors.white, strokeWidth: 3))
+                              : const Icon(Icons.check,
+                                  color: Color(0xFFB6FF7A), size: 34),
+                          tooltip: l.t('done'),
+                          onPressed: () => _done(frame),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ]);
+            }),
+    );
+  }
+}
+
 class AddPlantPage extends StatefulWidget {
   final AppData data;
 
   /// When set, edits this plant (owner resubmit or admin edit).
   final Plant? editing;
   final bool adminEdit;
+
+  /// Suggest-edit mode: same form as Add Plant, prefilled; submit
+  /// sends a report for admin approval instead of editing directly.
+  final bool suggestEdit;
   const AddPlantPage(
-      {super.key, required this.data, this.editing, this.adminEdit = false});
+      {super.key, required this.data, this.editing,
+       this.adminEdit = false, this.suggestEdit = false});
   @override
   State<AddPlantPage> createState() => _AddPlantPageState();
 }
@@ -8409,6 +8759,7 @@ class _AddPlantPageState extends State<AddPlantPage> {
   String _threatChoice = '';
   int _autofillSeq = 0;
   Timer? _debounce;
+  int? _langOverride; // pushed page: toggle must rebuild THIS page
 
   @override
   void initState() {
@@ -8521,30 +8872,21 @@ class _AddPlantPageState extends State<AddPlantPage> {
 
   double _lastCropAspect = 0.75;
   Future<String?> _cropPhoto(String path) async {
-    try {
-      // Ratio choice lives inside the crop page toolbar (1:1 / 3:4).
-      final cropped = await ImageCropper().cropImage(
-        sourcePath: path,
-        aspectRatio: const CropAspectRatio(ratioX: 3, ratioY: 4),
-        uiSettings: [
-          AndroidUiSettings(toolbarTitle: widget.data.l.t('cropPhoto'), toolbarColor: kGreen800,
-            toolbarWidgetColor: Colors.white, activeControlsWidgetColor: kGreen700,
-            initAspectRatio: CropAspectRatioPreset.ratio4x3,
-            aspectRatioPresets: const [CropAspectRatioPreset.square, CropAspectRatioPreset.ratio4x3],
-            lockAspectRatio: false),
-          IOSUiSettings(title: widget.data.l.t('cropPhoto'), aspectRatioLockEnabled: false,
-            aspectRatioPresets: const [CropAspectRatioPreset.square, CropAspectRatioPreset.ratio4x3]),
-        ],
-      );
-      if (cropped != null) {
-        try {
-          final codec = await ui.instantiateImageCodec(await File(cropped.path).readAsBytes());
-          final frame = await codec.getNextFrame();
-          if (frame.image.height > 0) _lastCropAspect = frame.image.width / frame.image.height;
-        } catch (_) {}
-      }
-      return cropped?.path;
-    } catch (_) { return path; }
+    // Custom crop page: title on top, cancel (✕) and done (✓) in
+    // the BOTTOM bar with ratio choices (item 12).
+    final result = await Navigator.of(context).push<String>(
+        _SmoothRoute(builder: (_) => _CropPage(path: path, data: widget.data)));
+    if (result != null) {
+      try {
+        final codec = await ui.instantiateImageCodec(
+            await File(result).readAsBytes());
+        final frame = await codec.getNextFrame();
+        if (frame.image.height > 0) {
+          _lastCropAspect = frame.image.width / frame.image.height;
+        }
+      } catch (_) {}
+    }
+    return result;
   }
 
   Future<void> _pickPhotos() async {
@@ -8729,8 +9071,22 @@ class _AddPlantPageState extends State<AddPlantPage> {
         }
         return;
       }
-      final pos = await Geolocator.getCurrentPosition();
+      Position? pos;
+      for (final settings in const [
+        LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 12)),
+        LocationSettings(accuracy: LocationAccuracy.medium, timeLimit: Duration(seconds: 10)),
+      ]) {
+        try {
+          pos = await Geolocator.getCurrentPosition(locationSettings: settings);
+          break;
+        } catch (_) { pos = null; }
+      }
+      pos ??= await Geolocator.getLastKnownPosition();
       if (!mounted) return;
+      if (pos == null) {
+        snack(context, widget.data.l.t('couldNotGetGps'));
+        return;
+      }
       setState(() {
         _lat.text = pos.latitude.toStringAsFixed(5);
         _lng.text = pos.longitude.toStringAsFixed(5);
@@ -8786,7 +9142,7 @@ class _AddPlantPageState extends State<AddPlantPage> {
       snack(context, data.l.t('newSpeciesNeedsNames'));
       return;
     }
-    if (!data.isAdmin && _photoFiles.isEmpty && (widget.editing == null || widget.editing!.allPhotoPaths.isEmpty)) {
+    if (!widget.suggestEdit && !data.isAdmin && _photoFiles.isEmpty && (widget.editing == null || widget.editing!.allPhotoPaths.isEmpty)) {
       snack(context, data.l.t('photoRequired'));
       return;
     }
@@ -8833,7 +9189,36 @@ class _AddPlantPageState extends State<AddPlantPage> {
     bool ok;
     var submitError = '';
     var queued = false;
-    if (editing != null) {
+    if (widget.suggestEdit && editing != null) {
+      final sp = species;
+      ok = await data.repo.submitReport(PlantReport(
+        id: 'r${DateTime.now().millisecondsSinceEpoch}',
+        plantId: editing.id,
+        plantName: '${sp.englishName} · ${sp.banglaName}',
+        reporterId: data.repo.currentUserId,
+        reporterName: profile?.fullName ?? '',
+        department: profile?.department ?? '',
+        reportType: 'Suggest edit',
+        message: 'Suggested edit from the full plant form.',
+        suggested: {
+          'landmark': landmark,
+          'notes': _notes.text.trim(),
+          'local_name': _localName.text.trim(),
+          'threats': plant.threats,
+          'condition': _condition,
+          'lat': lat,
+          'lng': lng,
+          'quantity': plant.quantity,
+          'quantity_uncountable': _uncountable,
+          'height_m': _heightM,
+          'species_english_name': _english.text.trim(),
+          'species_bangla_name': _bangla.text.trim(),
+          'species_scientific_name': _scientific.text.trim(),
+          'species_family': _family.text.trim(),
+          'species_habit': _habit,
+        },
+      ));
+    } else if (editing != null) {
       ok = await data.repo
           .updatePlant(plant, species, photoFiles: _photoFiles);
       if (ok && widget.adminEdit) {
@@ -8885,15 +9270,22 @@ class _AddPlantPageState extends State<AddPlantPage> {
 
   @override
   Widget build(BuildContext context) {
-    final data = widget.data;
+    final data = widget.data.copyWithLang(_langOverride ?? widget.data.lang);
     final editing = widget.editing;
     return Scaffold(
       appBar: AppBar(
-        title: Text(editing == null
-            ? data.l.t('addPlant')
-            : '${data.l.t('edit')} — ${data.speciesOf(editing).englishName}'),
+        title: Text(widget.suggestEdit
+            ? data.l.t('report')
+            : editing == null
+                ? data.l.t('addPlant')
+                : '${data.l.t('edit')} — ${data.speciesOf(editing).englishName}'),
         actions: [
-          LangToggle(lang: data.lang, onChanged: data.onLangChange)
+          LangToggle(
+              lang: data.lang,
+              onChanged: (v) {
+                setState(() => _langOverride = v);
+                widget.data.onLangChange(v);
+              })
         ],
       ),
       body: ListView(
@@ -9136,7 +9528,13 @@ class _AddPlantPageState extends State<AddPlantPage> {
                 child: TextField(
                     controller: _scientific,
                     decoration: _dec('${data.l.t('scientificNameGbif')} *',
-                        hint: data.l.t('scientificHint')))),
+                        hint: data.l.t('scientificHint')),
+                    onSubmitted: (v) {
+                      if (v.trim().contains(' ')) {
+                        _applySuggestion(v.trim(), _family.text.trim(),
+                            english: _english.text.trim());
+                      }
+                    })),
             const SizedBox(width: 10),
             Expanded(
                 child: TextField(
@@ -9149,8 +9547,11 @@ class _AddPlantPageState extends State<AddPlantPage> {
             value: _habit,
             decoration: _dec(data.l.t('habit')),
             items: const ['', 'Tree', 'Shrub', 'Herb', 'Climber', 'Grass']
-                .map((h) =>
-                    DropdownMenuItem(value: h, child: Text(h.isEmpty ? data.l.t('select') : data.l.t(h))))
+                .map((h) => DropdownMenuItem(
+                    value: h,
+                    child: Text(h.isEmpty
+                        ? data.l.t('select')
+                        : '$h · ${const L(1).t(h)}')))
                 .toList(),
             onChanged: (v) => setState(() => _habit = v ?? _habit),
           ),
@@ -10055,6 +10456,7 @@ class _NotificationSettingsRowsState
           _all, (v) {
         setState(() => _all = v);
         _set(_kNotifAllKey, v);
+        syncPushTopics();
       }),
       _toggle(Icons.eco_outlined, l.t('newPlantNotifications'),
           _newPlant,
@@ -10062,6 +10464,7 @@ class _NotificationSettingsRowsState
               ? (v) {
                   setState(() => _newPlant = v);
                   _set(_kNotifNewPlantKey, v);
+                  syncPushTopics();
                 }
               : null),
       _toggle(Icons.local_florist_outlined,
@@ -10070,6 +10473,7 @@ class _NotificationSettingsRowsState
               ? (v) {
                   setState(() => _flowering = v);
                   _set(_kNotifFloweringKey, v);
+                  syncPushTopics();
                 }
               : null),
     ]);

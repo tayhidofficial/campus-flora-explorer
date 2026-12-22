@@ -413,6 +413,40 @@ class PlantRepository {
             patch[key] = s[key];
           }
         }
+        for (final key in ['lat', 'lng', 'height_m']) {
+          if (s[key] is num) patch[key] = s[key];
+        }
+        if (s['quantity'] is num) {
+          patch['quantity'] = (s['quantity'] as num).toInt();
+        }
+        if (s['quantity_uncountable'] is bool) {
+          patch['quantity_uncountable'] = s['quantity_uncountable'];
+        }
+        // Suggested species-level edits update the species row.
+        final speciesPatch = <String, dynamic>{};
+        const speciesKeys = {
+          'species_english_name': 'english_name',
+          'species_bangla_name': 'bangla_name',
+          'species_scientific_name': 'scientific_name',
+          'species_family': 'family',
+          'species_habit': 'habit',
+        };
+        speciesKeys.forEach((from, to) {
+          if (s[from] is String && (s[from] as String).isNotEmpty) {
+            speciesPatch[to] = s[from];
+          }
+        });
+        if (speciesPatch.isNotEmpty) {
+          final row = await _db
+              .from('plants')
+              .select('species_id')
+              .eq('id', report.plantId)
+              .maybeSingle();
+          final speciesId = row?['species_id'];
+          if (speciesId is String) {
+            await _db.from('species').update(speciesPatch).eq('id', speciesId);
+          }
+        }
         if (hidePlant) patch['status'] = PlantStatus.hidden;
         if (patch.isNotEmpty) {
           await _db.from('plants').update(patch).eq('id', report.plantId);
@@ -547,27 +581,47 @@ class PlantRepository {
   }
   /// Fast single upsert (no extra verify fetch). Falls back to core
   /// columns only if optional columns are missing in the DB.
+  String lastProfileError = '';
+
   Future<bool> saveProfile(UserProfile profile) async {
-    try {
-      await _db.from('profiles').upsert(profile.toSupabaseRow())
-          .select('id').single().timeout(const Duration(seconds: 10));
-    } on PostgrestException catch (e) {
-      // Core-column fallback ONLY when optional columns are missing
-      // (PGRST204); unique/domain/constraint errors must surface.
-      if (e.code != 'PGRST204') return false;
+    lastProfileError = '';
+    var row = profile.toSupabaseRow();
+    for (var attempt = 0; attempt < 3; attempt++) {
       try {
-        await _db.from('profiles').upsert(profile.toCoreRow())
+        await _db.from('profiles').upsert(row)
             .select('id').single().timeout(const Duration(seconds: 10));
-      } catch (_) {
+        break;
+      } on PostgrestException catch (e) {
+        lastProfileError = '${e.code}: ${e.message}';
+        // Username taken by another account: retry with a numeric
+        // suffix instead of failing the whole save (item 21).
+        if (e.code == '23505' &&
+            e.message.toLowerCase().contains('username') &&
+            attempt < 2) {
+          row = Map<String, dynamic>.from(row);
+          row['username'] =
+              '${profile.username}${DateTime.now().millisecondsSinceEpoch % 1000}';
+          continue;
+        }
+        // Core-column fallback ONLY when optional columns are
+        // missing (PGRST204).
+        if (e.code == 'PGRST204') {
+          try {
+            await _db.from('profiles').upsert(profile.toCoreRow())
+                .select('id').single().timeout(const Duration(seconds: 10));
+            break;
+          } catch (_) {
+            return false;
+          }
+        }
+        return false;
+      } catch (e) {
+        lastProfileError = '$e';
         return false;
       }
-    } catch (_) {
-      return false;
     }
     final back = await fetchProfile();
-    return back != null &&
-        back.id == profile.id &&
-        (profile.username.isEmpty || back.username == profile.username);
+    return back != null && back.id == profile.id;
   }
 
   /// True when a profile already exists for this email (signup

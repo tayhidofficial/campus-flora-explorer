@@ -506,7 +506,7 @@ class PlantInfoService {
     final sci = scientificName.trim();
     if (sci.isEmpty) return const PlantInfo();
     final key =
-        'plant_autofill_v1_${sci.toLowerCase().replaceAll(' ', '_')}';
+        'plant_autofill_v2_${sci.toLowerCase().replaceAll(' ', '_')}';
     final prefs = await SharedPreferences.getInstance();
     final cached = prefs.getString(key);
     if (cached != null) {
@@ -537,7 +537,7 @@ class PlantInfoService {
       })),
       getJson(Uri.https('en.wikipedia.org', '/w/api.php', {
         'action': 'query', 'prop': 'extracts', 'explaintext': '1',
-        'redirects': '1', 'titles': sci, 'format': 'json', 'exintro': '1'
+        'redirects': '1', 'titles': sci, 'format': 'json'
       })),
     ]);
     bool isBangla(String v) => RegExp(r'[\u0980-\u09FF]').hasMatch(v);
@@ -603,19 +603,40 @@ class PlantInfoService {
     }
     var habit = '';
     final fam = family.toLowerCase();
-    if (fam == 'poaceae' || fam == 'cyperaceae' ||
-        RegExp(r'\b(grass|grasses)\b').hasMatch(habitText)) {
-      habit = 'Grass';
-    } else if (RegExp(r'\b(climber|climbing|vine|liana|creeping|trailing)\b')
-        .hasMatch(habitText)) {
-      habit = habitText.contains('herbaceous') ? 'Herb' : 'Climber';
-    } else if (RegExp(r'\b(shrub|shrubs|bush)\b').hasMatch(habitText)) {
-      habit = 'Shrub';
-    } else if (RegExp(r'\b(herb|herbaceous)\b').hasMatch(habitText)) {
-      habit = 'Herb';
-    } else if (fam == 'arecaceae' ||
-        RegExp(r'\b(tree|trees)\b').hasMatch(habitText)) {
-      habit = 'Tree';
+    // Score habit keywords, weighted to the article opening where
+    // Wikipedia states what the plant IS ("is a species of tree").
+    final head = habitText.length > 1400
+        ? habitText.substring(0, 1400)
+        : habitText;
+    int score(List<String> words) {
+      var total = 0;
+      for (final w in words) {
+        total += RegExp('\\b$w\\b').allMatches(head).length * 2;
+        total += RegExp('\\b$w\\b').allMatches(habitText).length;
+      }
+      return total;
+    }
+    final scores = <String, int>{
+      'Grass': score(['grass', 'grasses']),
+      'Climber': score(['climber', 'climbing', 'vine', 'liana']),
+      'Shrub': score(['shrub', 'shrubs', 'bush']),
+      'Herb': score(['herb', 'herbaceous', 'perennial plant', 'annual plant']),
+      'Tree': score(['tree', 'trees']),
+    };
+    if (fam == 'poaceae' || fam == 'cyperaceae') scores['Grass'] = 99;
+    if (fam == 'arecaceae') scores['Tree'] = 99;
+    // "species of flowering tree/shrub/..." in the opening wins.
+    final opening = RegExp(
+            r'species of (?:flowering )?(tree|shrub|herb|climber|vine|grass)')
+        .firstMatch(head);
+    if (opening != null) {
+      final w = opening.group(1)!;
+      habit = w == 'vine'
+          ? 'Climber'
+          : '${w[0].toUpperCase()}${w.substring(1)}';
+    } else {
+      final best = scores.entries.reduce((a, b) => a.value >= b.value ? a : b);
+      if (best.value > 0) habit = best.key;
     }
     if (height == null) {
       final m = RegExp(
@@ -635,7 +656,9 @@ class PlantInfoService {
       habit: habit,
       heightM: height,
     );
-    await prefs.setString(key, jsonEncode(info.toJson()));
+    if (habit.isNotEmpty) {
+      await prefs.setString(key, jsonEncode(info.toJson()));
+    }
     return info;
   }
 
@@ -708,7 +731,7 @@ extension SpeciesStatsService on PlantInfoService {
     final sci = scientificName.trim();
     if (sci.isEmpty) return null;
     final prefs = await SharedPreferences.getInstance();
-    final key = 'inat_stats_v3_${sci.toLowerCase().replaceAll(' ', '_')}';
+    final key = 'inat_stats_v4_${sci.toLowerCase().replaceAll(' ', '_')}';
     final cachedAt = prefs.getInt('${key}_at') ?? 0;
     final cached = prefs.getString(key);
     if (cached != null &&
@@ -758,13 +781,6 @@ extension SpeciesStatsService on PlantInfoService {
 
       // Annotation breakdowns: (term, value, labelEn, labelBn grouped)
       const groups = <(String, String, int, List<(int, String)>)>[
-        ('Alive or Dead', 'জীবিত না মৃত', 17,
-            [(18, 'Alive'), (19, 'Dead'), (20, 'Cannot Be Determined')]),
-        ('Evidence of Presence', 'উপস্থিতির প্রমাণ', 22,
-            [(24, 'Organism'), (26, 'Track'), (27, 'Bone'), (25, 'Scat')]),
-        ('Life Stage', 'জীবন পর্যায়', 1, [(2, 'Adult'), (8, 'Juvenile')]),
-        ('Sex', 'লিঙ্গ', 9,
-            [(10, 'Female'), (11, 'Male'), (20, 'Cannot Be Determined')]),
         ('Flowers and Fruits', 'ফুল ও ফল', 12, [
           (13, 'Flowers'),
           (14, 'Fruits or Seeds'),
@@ -777,6 +793,13 @@ extension SpeciesStatsService on PlantInfoService {
           (39, 'Colored Leaves'),
           (40, 'No Live Leaves')
         ]),
+        ('Sex', 'লিঙ্গ', 9,
+            [(10, 'Female'), (11, 'Male'), (20, 'Cannot Be Determined')]),
+        ('Life Stage', 'জীবন পর্যায়', 1, [(2, 'Adult'), (8, 'Juvenile')]),
+        ('Alive or Dead', 'জীবিত না মৃত', 17,
+            [(18, 'Alive'), (19, 'Dead'), (20, 'Cannot Be Determined')]),
+        ('Evidence of Presence', 'উপস্থিতির প্রমাণ', 22,
+            [(24, 'Organism'), (26, 'Track'), (27, 'Bone'), (25, 'Scat')]),
       ];
       final charts = <StatChart>[];
       for (final (titleEn, titleBn, termId, values) in groups) {
@@ -809,9 +832,15 @@ extension SpeciesStatsService on PlantInfoService {
         if (bars.isNotEmpty) charts.add(StatChart(titleEn, titleBn, bars, monthly));
       }
       final stats = SpeciesStats(months, charts, taxonId, research);
-      await prefs.setString(key, _encodeStats(stats));
-      await prefs.setInt(
-          '${key}_at', DateTime.now().millisecondsSinceEpoch);
+      // Never cache an empty/partial result for 7 days: one bad
+      // network open would hide the Flowers chart all week.
+      if (charts.isNotEmpty) {
+        await prefs.setString(key, _encodeStats(stats));
+      }
+      if (charts.isNotEmpty) {
+        await prefs.setInt(
+            '${key}_at', DateTime.now().millisecondsSinceEpoch);
+      }
       return stats;
     } catch (_) {
       return null;
@@ -825,7 +854,7 @@ extension SpeciesStatsService on PlantInfoService {
     if (sci.isEmpty) return null;
     final prefs = await SharedPreferences.getInstance();
     final month = DateTime.now().month;
-    final key = 'inat_flowering_${DateTime.now().year}_$month'
+    final key = 'inat_flowering_v2_${DateTime.now().year}_$month'
         '_${sci.toLowerCase().replaceAll(' ', '_')}';
     final cached = prefs.getInt(key);
     if (cached != null) return cached < 0 ? null : cached;
@@ -838,21 +867,30 @@ extension SpeciesStatsService on PlantInfoService {
       int? taxonId;
       for (final t in taxa) {
         final m = Map<String, dynamic>.from(t as Map);
-        if ((m['name'] ?? '').toString().toLowerCase() == sci.toLowerCase()) {
+        if ((m['name'] ?? '').toString().toLowerCase().replaceAll('× ', '') == sci.toLowerCase().replaceAll('× ', '')) {
           taxonId = (m['id'] as num).toInt(); break;
         }
       }
       if (taxonId == null) { await prefs.setInt(key, -1); return null; }
+      // South-Asia bounding box: global counts include the
+      // southern hemisphere, where December is summer — that put
+      // out-of-season plants in "Flowering now" (item 11).
       final uri = Uri.https('api.inaturalist.org', '/v1/observations/histogram', {
         'taxon_id': '$taxonId', 'interval': 'month_of_year',
         'term_id': '12', 'term_value_id': '13',
+        'nelat': '35', 'nelng': '100', 'swlat': '5', 'swlng': '70',
       });
       final r = await http.get(uri).timeout(PlantInfoService._timeout);
       if (r.statusCode != 200) return null;
       final m = (jsonDecode(r.body)['results']?['month_of_year'] as Map?) ?? const {};
-      final count = (m['$month'] as num?)?.toInt() ?? 0;
-      await prefs.setInt(key, count);
-      return count;
+      final counts = [for (var i = 1; i <= 12; i++) (m['$i'] as num?)?.toInt() ?? 0];
+      final peak = counts.fold<int>(0, (a, b) => b > a ? b : a);
+      final current = counts[month - 1];
+      // In season only when this month is a real flowering month
+      // for the region, not a stray observation.
+      final inSeason = peak > 0 && current >= 3 && current >= peak * 0.1;
+      await prefs.setInt(key, inSeason ? current : 0);
+      return inSeason ? current : 0;
     } catch (_) { return null; }
   }
 
@@ -868,7 +906,7 @@ extension SpeciesStatsService on PlantInfoService {
     final now = DateTime.now();
     final month = now.month;
     final prevMonth = month == 1 ? 12 : month - 1;
-    final key = 'inat_flowering_season_${now.year}_$month'
+    final key = 'inat_flowering_season_v2_${now.year}_$month'
         '_${sci.toLowerCase().replaceAll(' ', '_')}';
     final cached = prefs.getInt(key);
     if (cached != null) return cached < 0 ? null : cached == 1;
@@ -881,7 +919,7 @@ extension SpeciesStatsService on PlantInfoService {
       int? taxonId;
       for (final t in taxa) {
         final m = Map<String, dynamic>.from(t as Map);
-        if ((m['name'] ?? '').toString().toLowerCase() == sci.toLowerCase()) {
+        if ((m['name'] ?? '').toString().toLowerCase().replaceAll('× ', '') == sci.toLowerCase().replaceAll('× ', '')) {
           taxonId = (m['id'] as num).toInt(); break;
         }
       }
@@ -889,13 +927,15 @@ extension SpeciesStatsService on PlantInfoService {
       final uri = Uri.https('api.inaturalist.org', '/v1/observations/histogram', {
         'taxon_id': '$taxonId', 'interval': 'month_of_year',
         'term_id': '12', 'term_value_id': '13',
+        'nelat': '35', 'nelng': '100', 'swlat': '5', 'swlng': '70',
       });
       final r = await http.get(uri).timeout(PlantInfoService._timeout);
       if (r.statusCode != 200) return null;
       final m = (jsonDecode(r.body)['results']?['month_of_year'] as Map?) ?? const {};
       final current = (m['$month'] as num?)?.toInt() ?? 0;
       final previous = (m['$prevMonth'] as num?)?.toInt() ?? 0;
-      final started = current > 0 && previous == 0;
+      final peak2 = m.values.fold<int>(0, (a, v) => (v as num).toInt() > a ? (v).toInt() : a);
+      final started = peak2 > 0 && current >= 3 && current >= peak2 * 0.1 && previous < peak2 * 0.1;
       await prefs.setInt(key, started ? 1 : 0);
       return started;
     } catch (_) { return null; }
