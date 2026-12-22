@@ -42,6 +42,8 @@ class PlantInfo {
   final String localName;
   final String habit;
   final double? heightM;
+  final List<String> inatPhotos;
+  final List<String> inatPhotoCredits;
 
   const PlantInfo({
     this.wikiExtract = '',
@@ -67,6 +69,8 @@ class PlantInfo {
     this.localName = '',
     this.habit = '',
     this.heightM,
+    this.inatPhotos = const [],
+    this.inatPhotoCredits = const [],
   });
 
   bool get isEmpty =>
@@ -93,6 +97,7 @@ class PlantInfo {
         'wikiFeatures': wikiFeatures,
         'banglaName': banglaName, 'englishName': englishName,
         'localName': localName, 'habit': habit, 'heightM': heightM,
+        'inatPhotos': inatPhotos, 'inatPhotoCredits': inatPhotoCredits,
       };
 
   factory PlantInfo.fromJson(Map<String, dynamic> j) => PlantInfo(
@@ -119,6 +124,8 @@ class PlantInfo {
         localName: j['localName'] as String? ?? '',
         habit: j['habit'] as String? ?? '',
         heightM: (j['heightM'] as num?)?.toDouble(),
+        inatPhotos: ((j['inatPhotos'] as List?) ?? const []).map((e) => e.toString()).toList(),
+        inatPhotoCredits: ((j['inatPhotoCredits'] as List?) ?? const []).map((e) => e.toString()).toList(),
       );
 }
 
@@ -134,7 +141,7 @@ class PlantInfoService {
     try {
       final uri = Uri.https('api.gbif.org', '/v1/species/suggest',
           {'q': q, 'rank': 'SPECIES', 'limit': '8'});
-      final res = await http.get(uri).timeout(PlantInfoService._timeout);
+      final res = await http.get(uri).timeout(_timeout);
       if (res.statusCode != 200) return [];
       final list = jsonDecode(res.body) as List;
       final seen = <String>{};
@@ -161,7 +168,7 @@ class PlantInfoService {
     required int lang, // 0 English, 1 Bangla
   }) async {
     final key =
-        'plant_info_v4_${lang}_${scientificName.toLowerCase().replaceAll(' ', '_')}';
+        'plant_info_v5_${lang}_${scientificName.toLowerCase().replaceAll(' ', '_')}';
     final prefs = await SharedPreferences.getInstance();
     final cached = prefs.getString(key);
     if (cached != null) {
@@ -183,6 +190,9 @@ class PlantInfoService {
     var gbifKingdom = '', gbifPhylum = '', gbifClass = '';
     var autoBangla = '', autoEnglish = '', autoLocal = '', autoHabit = '';
     double? autoHeight;
+    final inatPhotos = <String>[];
+    final inatCredits = <String>[];
+    bool isBangla(String v) => RegExp(r'[\u0980-\u09FF]').hasMatch(v);
     var gbifOrder = '', gbifSpecies = '';
 
     // Wikipedia: Bangla first when UI is Bangla, else English;
@@ -212,7 +222,7 @@ class PlantInfoService {
           'titles': title.trim(),
           'format': 'json',
         });
-        final res = await http.get(uri).timeout(PlantInfoService._timeout);
+        final res = await http.get(uri).timeout(_timeout);
         if (res.statusCode == 200) {
           final m = Map<String, dynamic>.from(jsonDecode(res.body) as Map);
           final pages = ((m['query'] as Map?)?['pages'] as Map?) ?? const {};
@@ -245,7 +255,7 @@ class PlantInfoService {
       try {
         final uri = Uri.https('$code.wikipedia.org',
             '/api/rest_v1/page/summary/${Uri.encodeComponent(title.trim().replaceAll(' ', '_'))}');
-        final res = await http.get(uri).timeout(PlantInfoService._timeout);
+        final res = await http.get(uri).timeout(_timeout);
         if (res.statusCode != 200) continue;
         final m = Map<String, dynamic>.from(jsonDecode(res.body) as Map);
         final extract = (m['extract'] ?? '').toString().trim();
@@ -271,8 +281,8 @@ class PlantInfoService {
     if (sci.isNotEmpty) {
       try {
         final uri = Uri.https('api.inaturalist.org', '/v1/taxa/autocomplete',
-            {'q': sci, 'per_page': '5'});
-        final res = await http.get(uri).timeout(PlantInfoService._timeout);
+            {'q': sci, 'per_page': '5', 'locale': 'en'});
+        final res = await http.get(uri).timeout(_timeout);
         if (res.statusCode == 200) {
           final m = Map<String, dynamic>.from(jsonDecode(res.body) as Map);
           final results = (m['results'] as List?) ?? const [];
@@ -297,7 +307,7 @@ class PlantInfoService {
             // Bangla/local names from iNaturalist taxonomy (locale bn).
             try {
               final bnUri = Uri.https('api.inaturalist.org', '/v1/taxa/autocomplete', {'q': sci, 'per_page': '5', 'locale': 'bn'});
-              final bnRes = await http.get(bnUri).timeout(PlantInfoService._timeout);
+              final bnRes = await http.get(bnUri).timeout(_timeout);
               if (bnRes.statusCode == 200) {
                 final bnResults = (jsonDecode(bnRes.body)['results'] as List?) ?? const [];
                 for (final e in bnResults) {
@@ -316,6 +326,27 @@ class PlantInfoService {
                   (photo['medium_url'] ?? photo['square_url'] ?? '')
                       .toString();
               inatCredit = (photo['attribution'] ?? '').toString();
+              if (inatPhoto.isNotEmpty) { inatPhotos.add(inatPhoto); inatCredits.add(inatCredit); }
+            }
+            // Full iNaturalist photo carousel for suggestion details.
+            if (id != null) {
+              try {
+                final detailUri = Uri.https('api.inaturalist.org', '/v1/taxa/$id');
+                final dr = await http.get(detailUri).timeout(_timeout);
+                if (dr.statusCode == 200) {
+                  final taxon = ((jsonDecode(dr.body)['results'] as List?) ?? const []).firstOrNull;
+                  final taxonPhotos = taxon is Map ? ((taxon['taxon_photos'] as List?) ?? const []) : const [];
+                  for (final tp in taxonPhotos) {
+                    final ph = tp is Map ? tp['photo'] : null;
+                    if (ph is! Map) continue;
+                    final url = (ph['medium_url'] ?? ph['square_url'] ?? '').toString();
+                    if (url.isEmpty || inatPhotos.contains(url)) continue;
+                    inatPhotos.add(url);
+                    inatCredits.add((ph['attribution'] ?? '').toString());
+                    if (inatPhotos.length >= 10) break;
+                  }
+                }
+              } catch (_) {}
             }
           }
         }
@@ -329,7 +360,7 @@ class PlantInfoService {
       try {
         final uri = Uri.https(
             'api.gbif.org', '/v1/species/match', {'name': sci});
-        final res = await http.get(uri).timeout(PlantInfoService._timeout);
+        final res = await http.get(uri).timeout(_timeout);
         if (res.statusCode == 200) {
           final m = Map<String, dynamic>.from(jsonDecode(res.body) as Map);
           gbifKingdom = (m['kingdom'] ?? '').toString();
@@ -353,21 +384,25 @@ class PlantInfoService {
     if (sci.isNotEmpty) {
       try {
         final searchUri = Uri.https('www.wikidata.org', '/w/api.php', {'action':'wbsearchentities','search':sci,'language':'en','format':'json','limit':'3'});
-        final sr = await http.get(searchUri).timeout(PlantInfoService._timeout);
+        final sr = await http.get(searchUri).timeout(_timeout);
         if (sr.statusCode == 200) {
           final hits = (jsonDecode(sr.body)['search'] as List?) ?? const [];
           if (hits.isNotEmpty) {
             final qid = (hits.first as Map)['id'].toString();
             final entUri = Uri.https('www.wikidata.org', '/w/api.php', {'action':'wbgetentities','ids':qid,'props':'labels|aliases|claims','languages':'bn|en','format':'json'});
-            final er = await http.get(entUri).timeout(PlantInfoService._timeout);
+            final er = await http.get(entUri).timeout(_timeout);
             if (er.statusCode == 200) {
               final ent = ((jsonDecode(er.body)['entities'] as Map?)?[qid] as Map?) ?? const {};
               final labels = (ent['labels'] as Map?) ?? const {};
-              if (autoBangla.isEmpty) autoBangla = ((labels['bn'] as Map?)?['value'] ?? '').toString();
+              final bnLabel = ((labels['bn'] as Map?)?['value'] ?? '').toString();
+              if (autoBangla.isEmpty && isBangla(bnLabel)) autoBangla = bnLabel;
               if (autoEnglish.isEmpty) autoEnglish = ((labels['en'] as Map?)?['value'] ?? '').toString();
               final aliases = (ent['aliases'] as Map?) ?? const {};
               final bnAlias = (aliases['bn'] as List?) ?? const [];
-              if (bnAlias.isNotEmpty) autoLocal = ((bnAlias.first as Map)['value'] ?? '').toString();
+              for (final a in bnAlias) {
+                final v = ((a as Map)['value'] ?? '').toString();
+                if (isBangla(v) && v != autoBangla) { autoLocal = v; break; }
+              }
               final claims = (ent['claims'] as Map?) ?? const {};
               final heights = (claims['P2048'] as List?) ?? const [];
               if (heights.isNotEmpty) {
@@ -377,25 +412,59 @@ class PlantInfoService {
               final commons = (claims['P1843'] as List?) ?? const [];
               if (autoLocal.isEmpty && commons.isNotEmpty) {
                 final v = (((commons.first as Map)['mainsnak'] as Map?)?['datavalue'] as Map?)?['value'];
-                if (v is Map) autoLocal = (v['text'] ?? '').toString();
+                if (v is Map) {
+                  final t = (v['text'] ?? '').toString();
+                  // Local name is Bangladeshi only; foreign common
+                  // names must never fill it.
+                  if (isBangla(t)) autoLocal = t;
+                }
               }
             }
           }
         }
       } catch (_) {}
     }
-    // Habit/height heuristic from Wikipedia text (editable in form).
-    final wikiLow = '$wikiExtract $wikiFeatures'.toLowerCase();
-    if (wikiLow.contains('shrub')) autoHabit = 'Shrub';
-    else if (wikiLow.contains('climber') || wikiLow.contains('vine')) autoHabit = 'Climber';
-    else if (wikiLow.contains('grass')) autoHabit = 'Grass';
-    else if (wikiLow.contains('herb')) autoHabit = 'Herb';
-    else if (wikiLow.contains('tree')) autoHabit = 'Tree';
+    // Habit: stronger multi-source inference (editable in form).
+    // English Wikipedia text is fetched too when the UI extract is
+    // Bangla, because habit keywords are far richer there. POWO's
+    // API is bot-blocked, so family + Wikidata/iNat/Wikipedia carry it.
+    var habitText = '$wikiExtract $wikiFeatures $wikiUses'.toLowerCase();
+    if (wikiLang != 'en' && sci.isNotEmpty) {
+      try {
+        final uri = Uri.https('en.wikipedia.org', '/w/api.php', {
+          'action': 'query', 'prop': 'extracts', 'explaintext': '1',
+          'redirects': '1', 'titles': sci, 'format': 'json',
+        });
+        final res = await http.get(uri).timeout(_timeout);
+        if (res.statusCode == 200) {
+          final pages = ((jsonDecode(res.body)['query'] as Map?)?['pages'] as Map?) ?? const {};
+          for (final page in pages.values) {
+            if (page is Map) habitText += ' ${(page['extract'] ?? '').toString().toLowerCase()}';
+          }
+        }
+      } catch (_) {}
+    }
+    final fam = gbifFamily.toLowerCase();
+    if (fam == 'poaceae' || fam == 'cyperaceae' || RegExp(r'\b(grass|grasses|ঘাস)\b').hasMatch(habitText)) {
+      autoHabit = 'Grass';
+    } else if (RegExp(r'\b(climber|climbing|vine|liana|creeping|trailing|লতা)\b').hasMatch(habitText)) {
+      autoHabit = habitText.contains('herbaceous') || habitText.contains('creeping herb') ? 'Herb' : 'Climber';
+    } else if (RegExp(r'\b(shrub|shrubs|bush|গুল্ম)\b').hasMatch(habitText)) {
+      autoHabit = 'Shrub';
+    } else if (RegExp(r'\b(herb|herbaceous|perennial herb|annual herb|বীরুৎ)\b').hasMatch(habitText)) {
+      autoHabit = 'Herb';
+    } else if (fam == 'arecaceae' || RegExp(r'\b(tree|trees|বৃক্ষ)\b').hasMatch(habitText)) {
+      autoHabit = 'Tree';
+    }
     if (autoHeight == null) {
-      final m = RegExp(r'(?:grow|grows|height of|reach|reaches)[^.]{0,40}?(\d+(?:\.\d+)?)\s*(?:m|metres|meters)\b').firstMatch(wikiLow);
+      final m = RegExp(r'(?:grow|grows|height of|reach|reaches|tall)[^.]{0,50}?(\d+(?:\.\d+)?)\s*(?:m|metres|meters)\b').firstMatch(habitText);
       if (m != null) autoHeight = double.tryParse(m.group(1)!);
     }
-    if (autoLocal.isEmpty) autoLocal = autoBangla;
+    if (autoHabit.isEmpty && autoHeight != null) {
+      autoHabit = autoHeight > 5 ? 'Tree' : autoHeight >= 1.5 ? 'Shrub' : 'Herb';
+    }
+    if (!isBangla(autoBangla)) autoBangla = '';
+    if (!isBangla(autoLocal)) autoLocal = '';
     final info = PlantInfo(
       wikiExtract: wikiExtract,
       wikiUrl: wikiUrl,
@@ -417,6 +486,7 @@ class PlantInfoService {
       wikiFeatures: wikiFeatures,
       banglaName: autoBangla, englishName: autoEnglish,
       localName: autoLocal, habit: autoHabit, heightM: autoHeight,
+      inatPhotos: inatPhotos, inatPhotoCredits: inatCredits,
     );
     if (!info.isEmpty) {
       await prefs.setString(key, jsonEncode(info.toJson()));
@@ -434,7 +504,7 @@ class PlantInfoService {
     for (final c in chunks) {
       try {
         final uri = Uri.https('api.mymemory.translated.net', '/get', {'q': c, 'langpair': 'en|bn'});
-        final r = await http.get(uri).timeout(PlantInfoService._timeout);
+        final r = await http.get(uri).timeout(_timeout);
         final t = r.statusCode == 200 ? (jsonDecode(r.body)['responseData']?['translatedText'] ?? '').toString() : '';
         out.add(t.isEmpty ? c : t);
       } catch (_) { out.add(c); }
@@ -471,7 +541,10 @@ class StatChart {
   final String titleEn;
   final String titleBn;
   final List<(String, int)> bars;
-  const StatChart(this.titleEn, this.titleBn, this.bars);
+  /// 12-month iNaturalist series per bar label, for the interactive
+  /// area graph (Sex / Flowers and Fruits / Leaves etc.).
+  final Map<String, List<int>> monthly;
+  const StatChart(this.titleEn, this.titleBn, this.bars, [this.monthly = const {}]);
 }
 
 /// iNaturalist statistics for a species (fix list 2 item 5):
@@ -490,7 +563,7 @@ extension SpeciesStatsService on PlantInfoService {
     final sci = scientificName.trim();
     if (sci.isEmpty) return null;
     final prefs = await SharedPreferences.getInstance();
-    final key = 'inat_stats_v2_${sci.toLowerCase().replaceAll(' ', '_')}';
+    final key = 'inat_stats_v3_${sci.toLowerCase().replaceAll(' ', '_')}';
     final cachedAt = prefs.getInt('${key}_at') ?? 0;
     final cached = prefs.getString(key);
     if (cached != null &&
@@ -503,7 +576,7 @@ extension SpeciesStatsService on PlantInfoService {
     try {
       final taxaUri = Uri.https('api.inaturalist.org',
           '/v1/taxa/autocomplete', {'q': sci, 'per_page': '5'});
-      final taxaRes = await http.get(taxaUri).timeout(PlantInfoService._timeout);
+      final taxaRes = await http.get(taxaUri).timeout(_timeout);
       if (taxaRes.statusCode != 200) return null;
       final taxa =
           (jsonDecode(taxaRes.body)['results'] as List?) ?? const [];
@@ -527,7 +600,7 @@ extension SpeciesStatsService on PlantInfoService {
         try {
           final uri = Uri.https('api.inaturalist.org', '/v1/observations/histogram',
               {'taxon_id': '$taxonId', 'interval': 'month_of_year', ...extra});
-          final r = await http.get(uri).timeout(PlantInfoService._timeout);
+          final r = await http.get(uri).timeout(_timeout);
           if (r.statusCode == 200) {
             final m = (jsonDecode(r.body)['results']?['month_of_year'] as Map?) ?? const {};
             m.forEach((k, v) { final i = int.tryParse(k.toString()); if (i != null && i >= 1 && i <= 12) months[i - 1] = (v as num).toInt(); });
@@ -562,28 +635,33 @@ extension SpeciesStatsService on PlantInfoService {
       ];
       final charts = <StatChart>[];
       for (final (titleEn, titleBn, termId, values) in groups) {
-        final counts = await Future.wait(values.map((v) async {
+        // Monthly histogram per annotation value: same interactive
+        // area graph as Seasonality, tap/drag shows month + count.
+        final series = await Future.wait(values.map((v) async {
+          final months = List<int>.filled(12, 0);
           try {
             final uri = Uri.https('api.inaturalist.org',
-                '/v1/observations', {
+                '/v1/observations/histogram', {
               'taxon_id': '$taxonId',
+              'interval': 'month_of_year',
               'term_id': '$termId',
               'term_value_id': '${v.$1}',
-              'per_page': '0'
             });
-            final r = await http.get(uri).timeout(PlantInfoService._timeout);
-            if (r.statusCode != 200) return 0;
-            return (jsonDecode(r.body)['total_results'] as num?)?.toInt() ??
-                0;
-          } catch (_) {
-            return 0;
-          }
+            final r = await http.get(uri).timeout(_timeout);
+            if (r.statusCode == 200) {
+              final m = (jsonDecode(r.body)['results']?['month_of_year'] as Map?) ?? const {};
+              m.forEach((k, val) { final i = int.tryParse(k.toString()); if (i != null && i >= 1 && i <= 12) months[i - 1] = (val as num).toInt(); });
+            }
+          } catch (_) {}
+          return months;
         }));
-        final bars = <(String, int)>[
-          for (var i = 0; i < values.length; i++)
-            if (counts[i] > 0) (values[i].$2, counts[i])
-        ];
-        if (bars.isNotEmpty) charts.add(StatChart(titleEn, titleBn, bars));
+        final bars = <(String, int)>[];
+        final monthly = <String, List<int>>{};
+        for (var i = 0; i < values.length; i++) {
+          final total = series[i].fold<int>(0, (a, b) => a + b);
+          if (total > 0) { bars.add((values[i].$2, total)); monthly[values[i].$2] = series[i]; }
+        }
+        if (bars.isNotEmpty) charts.add(StatChart(titleEn, titleBn, bars, monthly));
       }
       final stats = SpeciesStats(months, charts, taxonId, research);
       await prefs.setString(key, _encodeStats(stats));
@@ -595,6 +673,44 @@ extension SpeciesStatsService on PlantInfoService {
     }
   }
 
+  /// iNaturalist Flowers annotation (term 12, value 13) count for
+  /// the current month; null when unknown (caller falls back).
+  Future<int?> floweringThisMonth(String scientificName) async {
+    final sci = scientificName.trim();
+    if (sci.isEmpty) return null;
+    final prefs = await SharedPreferences.getInstance();
+    final month = DateTime.now().month;
+    final key = 'inat_flowering_${DateTime.now().year}_$month'
+        '_${sci.toLowerCase().replaceAll(' ', '_')}';
+    final cached = prefs.getInt(key);
+    if (cached != null) return cached < 0 ? null : cached;
+    try {
+      final taxaUri = Uri.https('api.inaturalist.org',
+          '/v1/taxa/autocomplete', {'q': sci, 'per_page': '5'});
+      final taxaRes = await http.get(taxaUri).timeout(_timeout);
+      if (taxaRes.statusCode != 200) return null;
+      final taxa = (jsonDecode(taxaRes.body)['results'] as List?) ?? const [];
+      int? taxonId;
+      for (final t in taxa) {
+        final m = Map<String, dynamic>.from(t as Map);
+        if ((m['name'] ?? '').toString().toLowerCase() == sci.toLowerCase()) {
+          taxonId = (m['id'] as num).toInt(); break;
+        }
+      }
+      if (taxonId == null) { await prefs.setInt(key, -1); return null; }
+      final uri = Uri.https('api.inaturalist.org', '/v1/observations/histogram', {
+        'taxon_id': '$taxonId', 'interval': 'month_of_year',
+        'term_id': '12', 'term_value_id': '13',
+      });
+      final r = await http.get(uri).timeout(_timeout);
+      if (r.statusCode != 200) return null;
+      final m = (jsonDecode(r.body)['results']?['month_of_year'] as Map?) ?? const {};
+      final count = (m['$month'] as num?)?.toInt() ?? 0;
+      await prefs.setInt(key, count);
+      return count;
+    } catch (_) { return null; }
+  }
+
   String _encodeStats(SpeciesStats s) => jsonEncode({
         'months': s.seasonality, 'research': s.researchGrade,
         'taxonId': s.taxonId,
@@ -603,7 +719,8 @@ extension SpeciesStatsService on PlantInfoService {
             {
               'en': c.titleEn,
               'bn': c.titleBn,
-              'bars': [for (final b in c.bars) [b.$1, b.$2]]
+              'bars': [for (final b in c.bars) [b.$1, b.$2]],
+              'monthly': c.monthly,
             }
         ]
       });
@@ -623,6 +740,8 @@ extension SpeciesStatsService on PlantInfoService {
               for (final b in (c['bars'] as List?) ?? const [])
                 ((b as List)[0].toString(), (b[1] as num).toInt())
             ],
+            ((c['monthly'] as Map?) ?? const {}).map((k, v) => MapEntry(k.toString(),
+                ((v as List?) ?? const []).map((e) => (e as num).toInt()).toList())),
           )
       ],
       (m['taxonId'] as num?)?.toInt() ?? 0,
