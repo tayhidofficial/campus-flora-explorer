@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/tayhidofficial/campus-flora-explorer/releases/tag/v1.5.0"><img src="https://img.shields.io/badge/release-v1.5.0-blue" alt="Latest release"></a>
+  <a href="https://github.com/tayhidofficial/campus-flora-explorer/releases/tag/v1.6.0"><img src="https://img.shields.io/badge/release-v1.6.0-blue" alt="Latest release"></a>
   <a href="https://github.com/tayhidofficial/campus-flora-explorer/releases/latest/download/CampusFloraExplorer.apk"><img src="https://img.shields.io/badge/Download-APK-green" alt="Download APK"></a>
   <a href="https://tayhidofficial.github.io/campus-flora-explorer/"><img src="https://img.shields.io/badge/Website-Landing%20page-orange" alt="Landing page"></a>
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/license-PolyForm%20Noncommercial-lightgrey" alt="License"></a>
@@ -53,11 +53,9 @@
 | 🌐 | **বাংলা / English** interface toggle |
 | ❤️ | Favorites, plant database, verified species pages with family, habit and seasons |
 
-> 🌱 **Data note:** the app also ships with a clearly-marked **sample
-> dataset** of common campus species (labelled “sample data” in the app).
-> Real records come from the online database as they are collected on campus
-> and verified by the maintainer — sample points will be replaced by
-> field-verified records.
+> 🌱 **Data note:** every plant on the map is a real, field-collected
+> record from the online database, verified by the maintainer before it
+> appears. The map grows as campus data is collected gradually.
 
 ## 📸 Screenshots
 
