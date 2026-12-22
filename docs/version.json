@@ -1,5 +1,5 @@
 {
-  "version": "1.4.0",
-  "download_url": "https://github.com/tayhidofficial/campus-flora-explorer/releases/download/v1.4.0/CampusFloraExplorer.apk",
-  "notes": "Map labels fixed, full-screen smooth navigation, interactive statistics, crop ratio in crop page, dropdown Select defaults, autofill improvements and update check."
+  "version": "1.5.0",
+  "download_url": "https://github.com/tayhidofficial/campus-flora-explorer/releases/download/v1.5.0/CampusFloraExplorer.apk",
+  "notes": "Fix list 6: interactive statistics graphs, 5 m arrival, Google-style directions start, admin restore, suggestion details with photo carousel, habit/Bangla autofill, satellite department labels, smooth transitions, flowering now and near you by location, college info page, petal pins."
 }
