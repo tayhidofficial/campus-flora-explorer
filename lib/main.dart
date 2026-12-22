@@ -253,7 +253,6 @@ class L {
     'Water shortage': ['Water shortage', 'পানির অভাব'],
     'Litter / pollution': ['Litter / pollution', 'ময়লা / দূষণ'],
     'Animal damage': ['Animal damage', 'প্রাণীর ক্ষতি'],
-    'Other': ['Other (write below)', 'অন্যান্য (নিচে লিখুন)'],
     'threatsManual': ['Write the threat manually', 'ঝুঁকিটি নিজে লিখুন'],
     'home': ['Home', 'হোম'],
     'map': ['Map', 'মানচিত্র'],
