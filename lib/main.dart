@@ -12,7 +12,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_cropper/image_cropper.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:latlong2/latlong.dart' hide Path;
+import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -717,6 +717,9 @@ class L {
     'noNotifications': ['No notifications yet', 'এখনো কোনো বিজ্ঞপ্তি নেই'],
     'noNotificationsNote': ['New plants and flowering season starts will appear here.', 'নতুন গাছ ও ফুল ফোটার মৌসুম শুরুর খবর এখানে আসবে।'],
     'markAllSeen': ['Mark all seen', 'সব দেখা হয়েছে'],
+    'allNotifications': ['All notifications', 'সব বিজ্ঞপ্তি'],
+    'newPlantNotifications': ['New plant notifications', 'নতুন গাছের বিজ্ঞপ্তি'],
+    'floweringNotifications': ['Flowering season notifications', 'ফুল ফোটার মৌসুমের বিজ্ঞপ্তি'],
     'newLabel': ['New', 'নতুন'],
     'justNow': ['Just now', 'এইমাত্র'],
     'minutesAgo': ['{n} min ago', '{n} মিনিট আগে'],
@@ -3366,6 +3369,19 @@ class _ProfilePageState extends State<ProfilePage> {
 /// plants since the user last opened the notifications page.
 /// "Last seen" lives in SharedPreferences on this device only.
 const String _kNotifLastSeenKey = 'notifications_last_seen_ms';
+const String _kNotifAllKey = 'notifications_all_enabled';
+const String _kNotifNewPlantKey = 'notifications_new_plant_enabled';
+const String _kNotifFloweringKey = 'notifications_flowering_enabled';
+
+Future<({bool all, bool newPlant, bool flowering})>
+    notificationSettings() async {
+  final prefs = await SharedPreferences.getInstance();
+  return (
+    all: prefs.getBool(_kNotifAllKey) ?? true,
+    newPlant: prefs.getBool(_kNotifNewPlantKey) ?? true,
+    flowering: prefs.getBool(_kNotifFloweringKey) ?? true,
+  );
+}
 
 DateTime? plantApprovedAt(Plant p) =>
     DateTime.tryParse(p.reviewedAt) ?? DateTime.tryParse(p.submittedAt);
@@ -3419,10 +3435,13 @@ Future<List<AppNotification>> floweringNotifications(AppData data) async {
 }
 
 Future<List<AppNotification>> allNotifications(AppData data) async {
+  final settings = await notificationSettings();
+  if (!settings.all) return const [];
   final items = <AppNotification>[
-    for (final p in notificationPlants(data))
-      AppNotification(p, false, plantApprovedAt(p)!),
-    ...await floweringNotifications(data),
+    if (settings.newPlant)
+      for (final p in notificationPlants(data))
+        AppNotification(p, false, plantApprovedAt(p)!),
+    if (settings.flowering) ...await floweringNotifications(data),
   ]..sort((a, b) => b.when.compareTo(a.when));
   return items.take(50).toList();
 }
@@ -3477,11 +3496,7 @@ class _NotificationBellState extends State<NotificationBell> {
   @override
   void didUpdateWidget(NotificationBell old) {
     super.didUpdateWidget(old);
-    if (old.data.plants.length != widget.data.plants.length ||
-        (notificationPlants(old.data).firstOrNull?.id !=
-            notificationPlants(widget.data).firstOrNull?.id)) {
-      _load();
-    }
+    _load(); // plants or notification settings may have changed
   }
 
   Future<void> _load() async {
@@ -9114,6 +9129,93 @@ class AdminPlantDetailsPage extends StatelessWidget {
   }
 }
 
+/// Settings (More > Preferences) notification controls:
+/// master all on/off + specific new-plant / flowering toggles,
+/// persisted in SharedPreferences; badge and page respect them
+/// through allNotifications().
+class NotificationSettingsRows extends StatefulWidget {
+  final AppData data;
+  const NotificationSettingsRows({super.key, required this.data});
+  @override
+  State<NotificationSettingsRows> createState() =>
+      _NotificationSettingsRowsState();
+}
+
+class _NotificationSettingsRowsState
+    extends State<NotificationSettingsRows> {
+  bool _all = true, _newPlant = true, _flowering = true;
+
+  @override
+  void initState() {
+    super.initState();
+    notificationSettings().then((s) {
+      if (mounted) {
+        setState(() {
+          _all = s.all;
+          _newPlant = s.newPlant;
+          _flowering = s.flowering;
+        });
+      }
+    });
+  }
+
+  Future<void> _set(String key, bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(key, value);
+  }
+
+  Widget _toggle(IconData icon, String title, bool value,
+          ValueChanged<bool>? onChanged) =>
+      Column(children: [
+        SwitchListTile(
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+          secondary: Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+                color: kGreen100,
+                borderRadius: BorderRadius.circular(13)),
+            child: Icon(icon, color: kGreen800, size: 22),
+          ),
+          title: Text(title,
+              style: const TextStyle(fontWeight: FontWeight.w600)),
+          value: value,
+          activeColor: kGreen700,
+          onChanged: onChanged,
+        ),
+        const Divider(height: 1, indent: 70, endIndent: 14),
+      ]);
+
+  @override
+  Widget build(BuildContext context) {
+    final l = widget.data.l;
+    return Column(children: [
+      _toggle(Icons.notifications_outlined, l.t('allNotifications'),
+          _all, (v) {
+        setState(() => _all = v);
+        _set(_kNotifAllKey, v);
+      }),
+      _toggle(Icons.eco_outlined, l.t('newPlantNotifications'),
+          _newPlant,
+          _all
+              ? (v) {
+                  setState(() => _newPlant = v);
+                  _set(_kNotifNewPlantKey, v);
+                }
+              : null),
+      _toggle(Icons.local_florist_outlined,
+          l.t('floweringNotifications'), _flowering,
+          _all
+              ? (v) {
+                  setState(() => _flowering = v);
+                  _set(_kNotifFloweringKey, v);
+                }
+              : null),
+    ]);
+  }
+}
+
 class MorePage extends StatelessWidget {
   final AppData data;
   const MorePage({super.key, required this.data});
@@ -9306,6 +9408,7 @@ class MorePage extends StatelessWidget {
                 onSelectionChanged: (v) => data.onLangChange(v.first),
               ),
             ),
+            NotificationSettingsRows(data: data),
             _row(
               icon: Icons.refresh,
               title: l.t('refresh'),
