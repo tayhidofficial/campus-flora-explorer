@@ -383,6 +383,7 @@ class L {
     'weatherHumidity': ['Humidity', 'আর্দ্রতা'],
     'weatherMagnetic': ['Geomagnetic Kp', 'ভূচৌম্বক Kp'],
     'weatherUv': ['UV index', 'UV সূচক'],
+    'weatherAqi': ['Air quality (US AQI)', 'বাতাসের মান (US AQI)'],
     'waitingToSync': ['{count} waiting to sync', '{count}টি সিঙ্কের অপেক্ষায়'],
     'locationPermissionNeeded': ['Location permission needed', 'অবস্থানের অনুমতি প্রয়োজন'],
     'couldNotGetGps': ['Could not get GPS location', 'GPS অবস্থান পাওয়া যায়নি'],
@@ -3827,8 +3828,9 @@ class _MainShellState extends State<MainShell> {
 
 
 /// One-line campus weather in the hero (replaces the subtitle):
-/// temperature, wind, humidity, geomagnetic Kp and UV with icons.
-/// Free keyless APIs: Open-Meteo (campus coords) + NOAA SWPC Kp.
+/// temperature, wind, humidity, geomagnetic Kp, UV and US AQI with icons.
+/// Free keyless APIs: Open-Meteo weather + air quality (campus coords)
+/// and NOAA SWPC Kp.
 /// Cached 30 min in SharedPreferences; stale cache shows offline.
 class HeroWeatherLine extends StatefulWidget {
   final L l;
@@ -3857,8 +3859,9 @@ class _HeroWeatherLineState extends State<HeroWeatherLine> {
           setState(() => _w = m.map((k, v) => MapEntry(k, v as num)));
         }
       } catch (_) {}
-      if (DateTime.now().millisecondsSinceEpoch - at <
-          const Duration(minutes: 30).inMilliseconds) {
+      if (_w?['aqi'] != null &&
+          DateTime.now().millisecondsSinceEpoch - at <
+              const Duration(minutes: 30).inMilliseconds) {
         return;
       }
     }
@@ -3874,6 +3877,12 @@ class _HeroWeatherLineState extends State<HeroWeatherLine> {
         http
             .get(Uri.parse(
                 'https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json'))
+            .timeout(const Duration(seconds: 10)),
+        http
+            .get(Uri.parse(
+                'https://air-quality-api.open-meteo.com/v1/air-quality'
+                '?latitude=$campusLat&longitude=$campusLng'
+                '&current=us_aqi&timezone=Asia%2FDhaka'))
             .timeout(const Duration(seconds: 10)),
       ]);
       final out = <String, num>{...?_w};
@@ -3906,6 +3915,13 @@ class _HeroWeatherLineState extends State<HeroWeatherLine> {
         final list = jsonDecode(results[1].body) as List;
         if (list.isNotEmpty && (list.last as Map)['Kp'] is num) {
           out['kp'] = (list.last as Map)['Kp'] as num;
+        }
+      }
+      if (results[2].statusCode == 200) {
+        final j = jsonDecode(results[2].body) as Map<String, dynamic>;
+        final cur = (j['current'] as Map?) ?? const {};
+        if (cur['us_aqi'] is num) {
+          out['aqi'] = cur['us_aqi'] as num;
         }
       }
       if (out.isNotEmpty) {
@@ -3955,6 +3971,8 @@ class _HeroWeatherLineState extends State<HeroWeatherLine> {
             'Kp ${fmt('kp', 1, '')}'),
         const SizedBox(width: 10),
         _item(Icons.wb_sunny, l.t('weatherUv'), 'UV ${fmt('uv', 1, '')}'),
+        const SizedBox(width: 10),
+        _item(Icons.masks, l.t('weatherAqi'), 'AQI ${fmt('aqi', 0, '')}'),
       ]),
     );
   }
