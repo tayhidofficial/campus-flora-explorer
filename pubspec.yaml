@@ -1,7 +1,7 @@
 name: campus_flora_explorer
 description: "Campus Flora Explorer — flora exploration map of Government Edward College, Pabna. Search, browse and navigate to campus plants with verified botanical data."
 publish_to: "none"
-version: 1.4.0+6
+version: 1.5.0+7
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
