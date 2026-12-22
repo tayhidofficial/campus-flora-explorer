@@ -514,6 +514,11 @@ class L {
     'wikiDesc': ['Bangla/English species descriptions (CC BY-SA).', 'বাংলা/ইংরেজি প্রজাতির বর্ণনা (CC BY-SA)।'],
     'powoDesc': ['Accepted names and native range reference links.', 'গৃহীত নাম ও আদি বিস্তারের রেফারেন্স লিংক।'],
     'osmDesc': ['Map data © OpenStreetMap contributors; satellite imagery © Esri.', 'মানচিত্রের ডেটা © OpenStreetMap অবদানকারী; স্যাটেলাইট ছবি © Esri।'],
+    'cartoDesc': ['Map tiles and place labels © CARTO, based on OpenStreetMap data.', 'মানচিত্র টাইল ও জায়গার নাম © CARTO, OpenStreetMap ডেটার ভিত্তিতে।'],
+    'openMeteoDesc': ['Weather, UV and air quality (AQI) data by Open-Meteo.com (CC BY 4.0).', 'আবহাওয়া, UV ও বায়ুর মান (AQI) ডেটা Open-Meteo.com (CC BY 4.0)।'],
+    'noaaDesc': ['Geomagnetic Kp index by NOAA Space Weather Prediction Center.', 'ভূচৌম্বক Kp সূচক NOAA Space Weather Prediction Center থেকে।'],
+    'plantnetDesc': ['Photo-based species identification suggestions by Pl@ntNet.', 'ছবি থেকে প্রজাতি শনাক্তের পরামর্শ Pl@ntNet থেকে।'],
+    'osrmDesc': ['Walking routes by OSRM, using OpenStreetMap data.', 'হাঁটার পথ OSRM থেকে, OpenStreetMap ডেটা ব্যবহার করে।'],
     'privacyLimits': ['Privacy & limits', 'গোপনীয়তা ও সীমা'],
     'privacyBody': ['No ads, no analytics. Your profile is visible only to you (and the admin for review). Submitted plants, photos and contributor credit become public after admin approval. Limits: max 3 photos per observation (1 MB each after compression), submission rate limits to stop spam. Sample seed plants are labelled until replaced by field collection.', 'বিজ্ঞাপন নেই, অ্যানালিটিক্স নেই। আপনার প্রোফাইল শুধু আপনি (ও পর্যালোচনার জন্য অ্যাডমিন) দেখতে পান। জমা দেওয়া গাছ, ছবি ও অবদানকারীর কৃতিত্ব অ্যাডমিনের অনুমোদনের পর প্রকাশ্য হয়। সীমা: প্রতি পর্যবেক্ষণে সর্বোচ্চ ৩টি ছবি (কমপ্রেশনের পর প্রতিটি ১ MB), স্প্যাম ঠেকাতে জমার হার সীমিত। মাঠ থেকে সংগ্রহের মাধ্যমে বদলানো না হওয়া পর্যন্ত নমুনা গাছগুলো চিহ্নিত থাকবে।'],
     'licenseBody': ['PolyForm Noncommercial License 1.0.0. Required Notice: Copyright 2026 Md Tayhid Hasan. Commercial use requires prior written permission.', 'PolyForm Noncommercial License 1.0.0। Required Notice: Copyright 2026 Md Tayhid Hasan। বাণিজ্যিক ব্যবহারে আগে লিখিত অনুমতি লাগবে।'],
@@ -3827,20 +3832,34 @@ class _MainShellState extends State<MainShell> {
 }
 
 
-/// One-line campus weather in the hero (replaces the subtitle):
+/// One-line weather in the hero (replaces the subtitle):
 /// temperature, wind, humidity, geomagnetic Kp, UV and US AQI with icons.
-/// Free keyless APIs: Open-Meteo weather + air quality (campus coords)
-/// and NOAA SWPC Kp.
-/// Cached 30 min in SharedPreferences; stale cache shows offline.
+/// Uses the user's current location when permission is granted,
+/// otherwise the campus coordinates; reloads when the rounded
+/// (~1 km) location changes.
+/// Free keyless APIs: Open-Meteo weather + air quality and NOAA SWPC Kp.
+/// Cached 30 min per rounded location in SharedPreferences;
+/// stale cache shows offline.
 class HeroWeatherLine extends StatefulWidget {
   final L l;
-  const HeroWeatherLine({super.key, required this.l});
+  final LatLng? position;
+  const HeroWeatherLine({super.key, required this.l, this.position});
   @override
   State<HeroWeatherLine> createState() => _HeroWeatherLineState();
 }
 
 class _HeroWeatherLineState extends State<HeroWeatherLine> {
   Map<String, num>? _w;
+  String? _loadedKey;
+  int _loadSeq = 0;
+
+  LatLng get _coords =>
+      widget.position ?? const LatLng(campusLat, campusLng);
+  // Rounded to 2 decimals (~1.1 km) so small GPS jitter does not
+  // refetch, but moving to a new area does.
+  String get _cacheKey =>
+      '${_coords.latitude.toStringAsFixed(2)}_'
+      '${_coords.longitude.toStringAsFixed(2)}';
 
   @override
   void initState() {
@@ -3848,14 +3867,25 @@ class _HeroWeatherLineState extends State<HeroWeatherLine> {
     _load();
   }
 
+  @override
+  void didUpdateWidget(HeroWeatherLine old) {
+    super.didUpdateWidget(old);
+    if (_cacheKey != _loadedKey) _load();
+  }
+
   Future<void> _load() async {
+    final seq = ++_loadSeq;
+    final key = _cacheKey;
+    _loadedKey = key;
+    final lat = _coords.latitude;
+    final lng = _coords.longitude;
     final prefs = await SharedPreferences.getInstance();
-    final cached = prefs.getString('hero_weather_json');
-    final at = prefs.getInt('hero_weather_at') ?? 0;
+    final cached = prefs.getString('hero_weather_json_$key');
+    final at = prefs.getInt('hero_weather_at_$key') ?? 0;
     if (cached != null) {
       try {
         final m = (jsonDecode(cached) as Map).cast<String, dynamic>();
-        if (mounted) {
+        if (mounted && seq == _loadSeq) {
           setState(() => _w = m.map((k, v) => MapEntry(k, v as num)));
         }
       } catch (_) {}
@@ -3869,10 +3899,10 @@ class _HeroWeatherLineState extends State<HeroWeatherLine> {
       final results = await Future.wait([
         http
             .get(Uri.parse(
-                'https://api.open-meteo.com/v1/forecast?latitude=$campusLat'
-                '&longitude=$campusLng&current=temperature_2m,'
+                'https://api.open-meteo.com/v1/forecast?latitude=$lat'
+                '&longitude=$lng&current=temperature_2m,'
                 'relative_humidity_2m,wind_speed_10m'
-                '&hourly=uv_index&forecast_days=1&timezone=Asia%2FDhaka'))
+                '&hourly=uv_index&forecast_days=1&timezone=auto'))
             .timeout(const Duration(seconds: 10)),
         http
             .get(Uri.parse(
@@ -3881,11 +3911,11 @@ class _HeroWeatherLineState extends State<HeroWeatherLine> {
         http
             .get(Uri.parse(
                 'https://air-quality-api.open-meteo.com/v1/air-quality'
-                '?latitude=$campusLat&longitude=$campusLng'
-                '&current=us_aqi&timezone=Asia%2FDhaka'))
+                '?latitude=$lat&longitude=$lng'
+                '&current=us_aqi&timezone=auto'))
             .timeout(const Duration(seconds: 10)),
       ]);
-      final out = <String, num>{...?_w};
+      final out = <String, num>{if (cached != null) ...?_w};
       if (results[0].statusCode == 200) {
         final j = jsonDecode(results[0].body) as Map<String, dynamic>;
         final cur = (j['current'] as Map?) ?? const {};
@@ -3901,7 +3931,11 @@ class _HeroWeatherLineState extends State<HeroWeatherLine> {
         final hourly = (j['hourly'] as Map?) ?? const {};
         final times = (hourly['time'] as List?) ?? const [];
         final uvs = (hourly['uv_index'] as List?) ?? const [];
-        final hour = DateTime.now().hour;
+        final curTime = '${cur['time'] ?? ''}';
+        final hour = (curTime.length >= 13
+                ? int.tryParse(curTime.substring(11, 13))
+                : null) ??
+            DateTime.now().hour;
         for (var i = 0; i < times.length && i < uvs.length; i++) {
           if ('${times[i]}'.endsWith(
                   'T${hour.toString().padLeft(2, '0')}:00') &&
@@ -3925,10 +3959,10 @@ class _HeroWeatherLineState extends State<HeroWeatherLine> {
         }
       }
       if (out.isNotEmpty) {
-        await prefs.setString('hero_weather_json', jsonEncode(out));
-        await prefs.setInt(
-            'hero_weather_at', DateTime.now().millisecondsSinceEpoch);
-        if (mounted) setState(() => _w = out);
+        await prefs.setString('hero_weather_json_$key', jsonEncode(out));
+        await prefs.setInt('hero_weather_at_$key',
+            DateTime.now().millisecondsSinceEpoch);
+        if (mounted && seq == _loadSeq) setState(() => _w = out);
       }
     } catch (_) {
       // Offline: stale cache (if any) stays; no error UI in the hero.
@@ -4178,7 +4212,7 @@ class _HomePageState extends State<HomePage> {
                                             height: 1.3,
                                             fontWeight: FontWeight.w700)),
                                     const SizedBox(height: 8),
-                                    HeroWeatherLine(l: l),
+                                    HeroWeatherLine(l: l, position: _myPos),
                                   ],
                                 ),
                               ),
@@ -9893,6 +9927,16 @@ class AboutPage extends StatelessWidget {
               data.l.t('powoDesc'), 'https://powo.science.kew.org'),
           _credit(context, 'OpenStreetMap / Esri', data.l.t('osmDesc'),
               'https://www.openstreetmap.org'),
+          _credit(context, 'CARTO', data.l.t('cartoDesc'),
+              'https://carto.com/basemaps'),
+          _credit(context, 'Open-Meteo', data.l.t('openMeteoDesc'),
+              'https://open-meteo.com'),
+          _credit(context, 'NOAA Space Weather Prediction Center',
+              data.l.t('noaaDesc'), 'https://www.swpc.noaa.gov'),
+          _credit(context, 'Pl@ntNet', data.l.t('plantnetDesc'),
+              'https://plantnet.org'),
+          _credit(context, 'OSRM', data.l.t('osrmDesc'),
+              'https://project-osrm.org'),
           const SizedBox(height: 14),
           Text(data.l.t('privacyLimits'),
               style: const TextStyle(
