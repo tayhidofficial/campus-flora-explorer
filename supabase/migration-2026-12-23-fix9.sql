@@ -26,6 +26,8 @@ alter table public.profiles add column if not exists address text not null defau
 alter table public.profiles add column if not exists date_of_birth text not null default '';
 alter table public.profiles add column if not exists bio text not null default '';
 alter table public.profiles add column if not exists favourite_plant text not null default '';
+alter table public.profiles add column if not exists created_at timestamptz not null default now();
+alter table public.profiles add column if not exists updated_at timestamptz not null default now();
 alter table public.profiles add column if not exists batch text not null default '';
 alter table public.profiles add column if not exists is_approved boolean not null default true;
 alter table public.profiles add column if not exists avatar_url text;
@@ -213,6 +215,8 @@ create policy "plants admin update" on public.plants
              and status in ('pending', 'need_attention')))
   with check (public.is_admin()
          or (owner_id = auth.uid() and status = 'pending'));
+
+notify pgrst, 'reload schema';
 
 -- 8) Verify (read-only output) ------------------------------------
 select 'profiles' as check_name, count(*) as rows,
