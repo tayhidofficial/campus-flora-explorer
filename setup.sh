@@ -262,3 +262,25 @@ PYEOF
 fi
 
 echo "Setup complete: android/ generated, permissions + label + icon patched."
+
+# flutter_local_notifications (v1.8) requires core library desugaring
+python3 - <<'PYEOF'
+import os
+for path in ['android/app/build.gradle.kts', 'android/app/build.gradle']:
+    if not os.path.exists(path):
+        continue
+    s = open(path).read()
+    kts = path.endswith('.kts')
+    if 'isCoreLibraryDesugaringEnabled' not in s and 'coreLibraryDesugaringEnabled' not in s:
+        line = '        isCoreLibraryDesugaringEnabled = true\n' if kts else '        coreLibraryDesugaringEnabled true\n'
+        if 'compileOptions {' in s:
+            s = s.replace('compileOptions {', 'compileOptions {\n' + line, 1)
+    if 'desugar_jdk_libs' not in s:
+        dep = '    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n' if kts else "    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'\n"
+        if '\ndependencies {' in s:
+            s = s.replace('\ndependencies {', '\ndependencies {\n' + dep, 1)
+        else:
+            s = s.rstrip() + '\n\ndependencies {\n' + dep + '}\n'
+    open(path, 'w').write(s)
+    break
+PYEOF
