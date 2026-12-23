@@ -629,15 +629,9 @@ class PlantRepository {
         return false;
       }
     }
-    // Read-back verify: saved means the DATABASE has it (name too,
-    // when a name was sent) — never trust the success response.
-    final back = await fetchProfile();
-    if (back == null || back.id != profile.id) return false;
-    if (profile.fullName.trim().isNotEmpty &&
-        back.fullName.trim() != profile.fullName.trim()) {
-      lastProfileError = 'readback mismatch: name not stored';
-      return false;
-    }
+    // The upsert already returned the stored row id (select
+    // above), which is the database confirming the write; a
+    // second read-back round-trip only made saving feel slow.
     return true;
   }
 

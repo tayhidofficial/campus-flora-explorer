@@ -35,6 +35,7 @@ Future<void> main() async {
     // Never block the app on backend setup: cached/sample data still opens.
   }
   initPushNotifications();
+  loadSeenAttention();
   runApp(const FloraApp());
 }
 
@@ -740,7 +741,10 @@ class L {
     'backupNow': ['Backup now', 'এখন ব্যাকআপ'],
     'backupNowSub': ['Database backup to Google Drive', 'Google Drive-এ ডাটাবেস ব্যাকআপ'],
     'backupDone': ['Backup done', 'ব্যাকআপ হয়েছে'],
-    'backupFailed': ['Backup failed — setup pending', 'ব্যাকআপ হয়নি — সেটআপ বাকি'],
+    'backupFailed': ['Backup failed', 'ব্যাকআপ হয়নি'],
+    'backupRunning': ['Backing up…', 'ব্যাকআপ হচ্ছে…'],
+    'backupHistory': ['Backup history', 'ব্যাকআপ ইতিহাস'],
+    'noBackupHistory': ['No backups yet from this device.', 'এই ডিভাইস থেকে এখনো ব্যাকআপ হয়নি।'],
     'noUpdateAvailable': ['No update available', 'কোনো আপডেট নেই'],
     'youHaveLatest': ['You have the latest version', 'আপনার কাছে সর্বশেষ সংস্করণ আছে'],
     'appFeatures': ['Application features', 'অ্যাপের বৈশিষ্ট্য'],
@@ -790,6 +794,23 @@ class LangToggle extends StatelessWidget {
 }
 
 /// Everything pages need from app state, rebuilt on each state change.
+/// Attention items the user has already viewed (persisted), so
+/// the banner/badge clear after viewing. Keyed with reviewedAt
+/// so a NEW admin decision on the same plant counts again.
+final Set<String> seenAttentionIds = {};
+Future<void> loadSeenAttention() async {
+  final prefs = await SharedPreferences.getInstance();
+  seenAttentionIds
+    ..clear()
+    ..addAll(prefs.getStringList('attention_seen_ids') ?? []);
+}
+Future<void> markAttentionSeen(String key) async {
+  seenAttentionIds.add(key);
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.setStringList(
+      'attention_seen_ids', seenAttentionIds.toList().take(300).toList());
+}
+
 class AppData {
   final int lang;
   final List<Plant> plants;
@@ -846,11 +867,17 @@ class AppData {
       onRefresh: onRefresh, onAuthChanged: onAuthChanged,
       onResetCampus: onResetCampus);
   int get attentionCount =>
-      myPlants.where((p) => p.isNeedAttention || (p.isRejected && !isRejectedExpired(p))).length +
+      myPlants
+          .where((p) =>
+              (p.isNeedAttention ||
+                  (p.isRejected && !isRejectedExpired(p))) &&
+              !seenAttentionIds.contains('plant_${p.id}_${p.reviewedAt}'))
+          .length +
       myReports
           .where((r) =>
-              r.status == PlantStatus.needAttention ||
-              r.status == PlantStatus.rejected)
+              (r.status == PlantStatus.needAttention ||
+                  r.status == PlantStatus.rejected) &&
+              !seenAttentionIds.contains('report_${r.id}'))
           .length;
 }
 
@@ -3793,6 +3820,7 @@ class _ProfilePageState extends State<ProfilePage> {
 /// plants since the user last opened the notifications page.
 /// "Last seen" lives in SharedPreferences on this device only.
 const String _kNotifLastSeenKey = 'notifications_last_seen_ms';
+const String _kNotifReadIdsKey = 'notifications_read_ids';
 const String _kNotifAllKey = 'notifications_all_enabled';
 const String _kNotifNewPlantKey = 'notifications_new_plant_enabled';
 const String _kNotifFloweringKey = 'notifications_flowering_enabled';
@@ -3872,11 +3900,14 @@ Future<List<AppNotification>> allNotifications(AppData data) async {
 
 Future<int> unreadNotificationCount(AppData data) async {
   final prefs = await SharedPreferences.getInstance();
+  final readIds = (prefs.getStringList(_kNotifReadIdsKey) ?? []).toSet();
   final lastSeen = prefs.getInt(_kNotifLastSeenKey);
   final items = await allNotifications(data);
-  if (lastSeen == null) return items.length;
   return items
-      .where((n) => n.when.millisecondsSinceEpoch > lastSeen)
+      .where((n) =>
+          !readIds.contains(n.id) &&
+          (lastSeen == null ||
+              n.when.millisecondsSinceEpoch > lastSeen))
       .length;
 }
 
@@ -3970,12 +4001,19 @@ class _NotificationsPageState extends State<NotificationsPage> {
     final prefs = await SharedPreferences.getInstance();
     final lastSeen = prefs.getInt(_kNotifLastSeenKey);
     final items = await allNotifications(widget.data);
+    final readIds = (prefs.getStringList(_kNotifReadIdsKey) ?? []).toSet();
     final unread = items
         .where((n) =>
-            lastSeen == null ||
-            n.when.millisecondsSinceEpoch > lastSeen)
+            !readIds.contains(n.id) &&
+            (lastSeen == null ||
+                n.when.millisecondsSinceEpoch > lastSeen))
         .map((n) => n.id)
         .toSet();
+    // Persist read state by ID so it survives logout/login and
+    // clock/timezone differences in approval timestamps.
+    readIds.addAll(items.map((n) => n.id));
+    await prefs.setStringList(
+        _kNotifReadIdsKey, readIds.toList().take(300).toList());
     await prefs.setInt(
         _kNotifLastSeenKey, DateTime.now().millisecondsSinceEpoch);
     if (mounted) {
@@ -10543,6 +10581,16 @@ class ContributionsPage extends StatelessWidget {
     // Rejected items show for 30 days after review, then hide.
     final visibleMine =
         data.myPlants.where((p) => !isRejectedExpired(p)).toList();
+    // Viewing this page acknowledges attention items: clear the
+    // banner/badge for what is shown now.
+    for (final p in visibleMine.where((p) => p.isNeedAttention || p.isRejected)) {
+      markAttentionSeen('plant_${p.id}_${p.reviewedAt}');
+    }
+    for (final r in data.myReports.where((r) =>
+        r.status == PlantStatus.needAttention ||
+        r.status == PlantStatus.rejected)) {
+      markAttentionSeen('report_${r.id}');
+    }
     final filtered = statusFilter == null
         ? visibleMine
         : visibleMine
@@ -11298,6 +11346,139 @@ class NotificationSettingsPage extends StatelessWidget {
   }
 }
 
+
+/// Dedicated backup page: progress with percentage, complete /
+/// failed state, and on-device backup history.
+class BackupPage extends StatefulWidget {
+  final AppData data;
+  const BackupPage({super.key, required this.data});
+  @override
+  State<BackupPage> createState() => _BackupPageState();
+}
+
+class _BackupPageState extends State<BackupPage> {
+  bool _running = false;
+  double _progress = 0;
+  String _status = '';
+  List<String> _history = [];
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadHistory();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _loadHistory() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (mounted) {
+      setState(() => _history =
+          prefs.getStringList('backup_history') ?? []);
+    }
+  }
+
+  Future<void> _run() async {
+    final l = widget.data.l;
+    setState(() {
+      _running = true;
+      _progress = 0.05;
+      _status = l.t('backupRunning');
+    });
+    _timer?.cancel();
+    _timer = Timer.periodic(const Duration(milliseconds: 600), (_) {
+      if (!mounted || !_running) return;
+      setState(() {
+        if (_progress < 0.9) _progress += 0.07;
+      });
+    });
+    final result = await widget.data.repo.runBackupNowResult();
+    _timer?.cancel();
+    final now = DateTime.now();
+    final stamp =
+        '${now.day.toString().padLeft(2, '0')}-${now.month.toString().padLeft(2, '0')}-${now.year} '
+        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+    final prefs = await SharedPreferences.getInstance();
+    final history = prefs.getStringList('backup_history') ?? [];
+    history.insert(0,
+        '$stamp · ${result.ok ? 'OK' : 'FAILED'}${result.detail.isEmpty ? '' : ' · ${result.detail}'}');
+    await prefs.setStringList(
+        'backup_history', history.take(30).toList());
+    if (!mounted) return;
+    setState(() {
+      _running = false;
+      _progress = result.ok ? 1 : _progress;
+      _status = result.ok
+          ? l.t('backupDone')
+          : '${l.t('backupFailed')}: ${result.detail}';
+      _history = history.take(30).toList();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = widget.data.l;
+    return Scaffold(
+      appBar: AppBar(title: Text(l.t('backupNow'))),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(l.t('backupNowSub'),
+                      style: const TextStyle(fontSize: 15)),
+                  const SizedBox(height: 16),
+                  LinearProgressIndicator(
+                    value: _running || _progress > 0 ? _progress : 0,
+                    minHeight: 10,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  const SizedBox(height: 8),
+                  Text('${(_progress * 100).round()}%'
+                      '${_status.isEmpty ? '' : ' · $_status'}'),
+                  const SizedBox(height: 16),
+                  FilledButton.icon(
+                    onPressed: _running ? null : _run,
+                    icon: const Icon(Icons.cloud_upload_outlined),
+                    label: Text(l.t('backupNow')),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          Text(l.t('backupHistory'),
+              style: const TextStyle(
+                  fontSize: 17, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          if (_history.isEmpty) Text(l.t('noBackupHistory')),
+          ..._history.map((h) => Card(
+                child: ListTile(
+                  leading: Icon(
+                      h.contains('· OK')
+                          ? Icons.check_circle
+                          : Icons.error_outline,
+                      color: h.contains('· OK')
+                          ? kGreen700
+                          : Colors.red.shade700),
+                  title: Text(h),
+                ),
+              )),
+        ],
+      ),
+    );
+  }
+}
+
 class MorePage extends StatelessWidget {
   final AppData data;
   const MorePage({super.key, required this.data});
@@ -11565,16 +11746,8 @@ class MorePage extends StatelessWidget {
                 title: l.t('backupNow'),
                 subtitle: l.t('backupNowSub'),
                 divider: false,
-                onTap: () async {
-                  final result = await data.repo.runBackupNowResult();
-                  if (context.mounted) {
-                    snack(
-                        context,
-                        result.ok
-                            ? l.t('backupDone')
-                            : '${l.t('backupFailed')}: ${result.detail}');
-                  }
-                },
+                onTap: () => Navigator.of(context).push(_SmoothRoute(
+                    builder: (_) => BackupPage(data: data))),
               ),
             ]),
           ],

@@ -1,5 +1,5 @@
 {
-  "version": "1.9.0",
-  "download_url": "https://github.com/tayhidofficial/campus-flora-explorer/releases/download/v1.9.0/CampusFloraExplorer.apk",
-  "notes": "Database fixed and verified: admin registry, profile save, submit-to-admin approval. Favourite plant suggestions follow the typed alphabet; hero weather shows full values with clear units."
+  "version": "1.10.0",
+  "download_url": "https://github.com/tayhidofficial/campus-flora-explorer/releases/download/v1.10.0/CampusFloraExplorer.apk",
+  "notes": "Required-field stars, faster favourite suggestions, update check fixed, password eye button, favourite plant cover photo, profile language toggle, compact plant cards, notification read state, backup page with progress and history, faster profile save, attention badge clears after viewing."
 }
