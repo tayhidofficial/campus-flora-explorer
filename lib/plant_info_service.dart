@@ -157,14 +157,32 @@ class PlantInfo {
 class PlantInfoService {
   static const _timeout = Duration(seconds: 6);
 
-  Future<List<SpeciesSuggestion>> gbifSuggest(String query) async {
-    final q = query.trim();
-    if (q.length < 3) return [];
+  /// In-memory suggestion cache: repeat queries (backspace /
+  /// retype) return instantly instead of another ~1.5 s round trip.
+  static final Map<String, Future<List<SpeciesSuggestion>>> _suggestCache =
+      {};
+
+  Future<List<SpeciesSuggestion>> gbifSuggest(String query) {
+    final q = query.trim().toLowerCase();
+    if (q.length < 2) return Future.value(const []);
+    return _suggestCache.putIfAbsent(q, () => _gbifSuggest(q));
+  }
+
+  Future<List<SpeciesSuggestion>> _gbifSuggest(String q) async {
     try {
-      final uri = Uri.https('api.gbif.org', '/v1/species/suggest',
-          {'q': q, 'rank': 'SPECIES', 'limit': '8'});
+      // Plantae only (higherTaxonKey 6), 20 results so prefix
+      // filtering still leaves a useful list.
+      final uri = Uri.https('api.gbif.org', '/v1/species/suggest', {
+        'q': q,
+        'rank': 'SPECIES',
+        'limit': '20',
+        'higherTaxonKey': '6',
+      });
       final res = await http.get(uri).timeout(_timeout);
-      if (res.statusCode != 200) return [];
+      if (res.statusCode != 200) {
+        _suggestCache.remove(q);
+        return [];
+      }
       final list = jsonDecode(res.body) as List;
       final seen = <String>{};
       final out = <SpeciesSuggestion>[];
@@ -177,8 +195,10 @@ class PlantInfoService {
         out.add(SpeciesSuggestion(
             name, (m['family'] ?? '').toString(), (m['rank'] ?? '').toString()));
       }
+      if (out.isEmpty) _suggestCache.remove(q);
       return out;
     } catch (_) {
+      _suggestCache.remove(q);
       return [];
     }
   }
