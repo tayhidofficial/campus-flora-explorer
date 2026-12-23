@@ -663,7 +663,7 @@ class PlantRepository {
           ? email.split('@').first.replaceAll(RegExp(r'[^a-z0-9._]'), '')
           : '',
     );
-    if (await saveProfile(seed)) return fetchProfile() ?? seed;
+    if (await saveProfile(seed)) return (await fetchProfile()) ?? seed;
     return null;
   }
 
