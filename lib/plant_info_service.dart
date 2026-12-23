@@ -4,6 +4,28 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// One GBIF species suggestion while typing in Add Plant.
+/// Flowering/fruiting months from iNaturalist annotations
+/// (South-Asia bbox, same threshold everywhere) — ONE source so
+/// "Flowering now" and the plant profile always agree
+/// (fix list 9 item 6).
+class Phenology {
+  final List<int> floweringCounts;
+  final List<int> fruitingCounts;
+  const Phenology(this.floweringCounts, this.fruitingCounts);
+  static List<int> _months(List<int> counts) {
+    if (counts.length < 12) return const [];
+    final peak = counts.fold<int>(0, (a, b) => b > a ? b : a);
+    if (peak == 0) return const [];
+    return [
+      for (var i = 0; i < 12; i++)
+        if (counts[i] >= 3 && counts[i] >= peak * 0.1) i + 1
+    ];
+  }
+  List<int> get floweringMonths => _months(floweringCounts);
+  List<int> get fruitingMonths => _months(fruitingCounts);
+  bool floweringIn(int month) => floweringMonths.contains(month);
+}
+
 class SpeciesSuggestion {
   final String scientificName;
   final String family;
@@ -847,51 +869,77 @@ extension SpeciesStatsService on PlantInfoService {
     }
   }
 
-  /// iNaturalist Flowers annotation (term 12, value 13) count for
-  /// the current month; null when unknown (caller falls back).
-  Future<int?> floweringThisMonth(String scientificName) async {
+  Future<Phenology?> fetchPhenology(String scientificName) async {
     final sci = scientificName.trim();
     if (sci.isEmpty) return null;
     final prefs = await SharedPreferences.getInstance();
-    final month = DateTime.now().month;
-    final key = 'inat_flowering_v2_${DateTime.now().year}_$month'
-        '_${sci.toLowerCase().replaceAll(' ', '_')}';
-    final cached = prefs.getInt(key);
-    if (cached != null) return cached < 0 ? null : cached;
+    final key = 'inat_phenology_v1_'
+        '${sci.toLowerCase().replaceAll(' ', '_')}';
+    final at = prefs.getInt('${key}_at') ?? 0;
+    final cached = prefs.getString(key);
+    if (cached != null &&
+        DateTime.now().millisecondsSinceEpoch - at <
+            const Duration(days: 30).inMilliseconds) {
+      try {
+        final j = jsonDecode(cached) as Map;
+        List<int> conv(Object? v) =>
+            [for (final e in (v as List? ?? const [])) (e as num).toInt()];
+        return Phenology(conv(j['f']), conv(j['r']));
+      } catch (_) {}
+    }
     try {
       final taxaUri = Uri.https('api.inaturalist.org',
           '/v1/taxa/autocomplete', {'q': sci, 'per_page': '5'});
-      final taxaRes = await http.get(taxaUri).timeout(PlantInfoService._timeout);
+      final taxaRes =
+          await http.get(taxaUri).timeout(PlantInfoService._timeout);
       if (taxaRes.statusCode != 200) return null;
       final taxa = (jsonDecode(taxaRes.body)['results'] as List?) ?? const [];
       int? taxonId;
       for (final t in taxa) {
         final m = Map<String, dynamic>.from(t as Map);
-        if ((m['name'] ?? '').toString().toLowerCase().replaceAll('× ', '') == sci.toLowerCase().replaceAll('× ', '')) {
-          taxonId = (m['id'] as num).toInt(); break;
+        if ((m['name'] ?? '').toString().toLowerCase().replaceAll('× ', '') ==
+            sci.toLowerCase().replaceAll('× ', '')) {
+          taxonId = (m['id'] as num).toInt();
+          break;
         }
       }
-      if (taxonId == null) { await prefs.setInt(key, -1); return null; }
-      // South-Asia bounding box: global counts include the
-      // southern hemisphere, where December is summer — that put
-      // out-of-season plants in "Flowering now" (item 11).
-      final uri = Uri.https('api.inaturalist.org', '/v1/observations/histogram', {
-        'taxon_id': '$taxonId', 'interval': 'month_of_year',
-        'term_id': '12', 'term_value_id': '13',
-        'nelat': '35', 'nelng': '100', 'swlat': '5', 'swlng': '70',
-      });
-      final r = await http.get(uri).timeout(PlantInfoService._timeout);
-      if (r.statusCode != 200) return null;
-      final m = (jsonDecode(r.body)['results']?['month_of_year'] as Map?) ?? const {};
-      final counts = [for (var i = 1; i <= 12; i++) (m['$i'] as num?)?.toInt() ?? 0];
-      final peak = counts.fold<int>(0, (a, b) => b > a ? b : a);
-      final current = counts[month - 1];
-      // In season only when this month is a real flowering month
-      // for the region, not a stray observation.
-      final inSeason = peak > 0 && current >= 3 && current >= peak * 0.1;
-      await prefs.setInt(key, inSeason ? current : 0);
-      return inSeason ? current : 0;
-    } catch (_) { return null; }
+      if (taxonId == null) return null;
+      Future<List<int>> hist(String valueId) async {
+        final uri = Uri.https(
+            'api.inaturalist.org', '/v1/observations/histogram', {
+          'taxon_id': '$taxonId', 'interval': 'month_of_year',
+          'term_id': '12', 'term_value_id': valueId,
+          // South-Asia bbox: global counts include the southern
+          // hemisphere (December = summer there).
+          'nelat': '35', 'nelng': '100', 'swlat': '5', 'swlng': '70',
+        });
+        final r = await http.get(uri).timeout(PlantInfoService._timeout);
+        if (r.statusCode != 200) return List.filled(12, 0);
+        final m =
+            (jsonDecode(r.body)['results']?['month_of_year'] as Map?) ??
+                const {};
+        return [for (var i = 1; i <= 12; i++) (m['$i'] as num?)?.toInt() ?? 0];
+      }
+      final both = await Future.wait([hist('13'), hist('14')]);
+      final phen = Phenology(both[0], both[1]);
+      await prefs.setString(
+          key, jsonEncode({'f': both[0], 'r': both[1]}));
+      await prefs.setInt(
+          '${key}_at', DateTime.now().millisecondsSinceEpoch);
+      return phen;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Current-month flowering count when in season, else 0;
+  /// null when unknown. Derived from fetchPhenology so the
+  /// dashboard and profile can never disagree.
+  Future<int?> floweringThisMonth(String scientificName) async {
+    final phen = await fetchPhenology(scientificName);
+    if (phen == null) return null;
+    final month = DateTime.now().month;
+    return phen.floweringIn(month) ? phen.floweringCounts[month - 1] : 0;
   }
 
   /// True when iNaturalist Flowers data shows this species in

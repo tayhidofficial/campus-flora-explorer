@@ -1,5 +1,5 @@
 {
-  "version": "1.7.0",
-  "download_url": "https://github.com/tayhidofficial/campus-flora-explorer/releases/download/v1.7.0/CampusFloraExplorer.apk",
-  "notes": "Heading-up navigation with compass rotation, flowering-now by regional season, banner push notifications, suggest-edit full form, admin and profile-save fixes, weather grid hero, and many fixes."
+  "version": "1.8.0",
+  "download_url": "https://github.com/tayhidofficial/campus-flora-explorer/releases/download/v1.8.0/CampusFloraExplorer.apk",
+  "notes": "Database hard fix: profile save/read-back, auto profile creation, admin above rules, submit-to-admin approval. Wikipedia college page auto-updating, weather dashboard hourly/7-day, flowering auto-fill, favourite suggestions, route-up navigation, large splash logo."
 }

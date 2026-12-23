@@ -30,15 +30,32 @@ class Species {
 
   bool floweringIn(int month) => floweringMonths.contains(month);
 
-  String get floweringLabel {
-    if (floweringMonths.isEmpty) return '—';
+  String get floweringLabel => monthRangeLabel(floweringMonths);
+
+  /// "Mar – May, Dec" style: contiguous runs only, never a fake
+  /// span across gaps (fix list 9 item 6).
+  static String monthRangeLabel(List<int> months) {
+    if (months.isEmpty) return '—';
     const names = [
       'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
       'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
     ];
-    final sorted = [...floweringMonths]..sort();
-    if (sorted.length == 1) return names[sorted.first - 1];
-    return '${names[sorted.first - 1]} – ${names[sorted.last - 1]}';
+    final sorted = {...months.where((m) => m >= 1 && m <= 12)}.toList()
+      ..sort();
+    if (sorted.isEmpty) return '—';
+    final runs = <String>[];
+    var start = sorted.first, prev = sorted.first;
+    for (final m in sorted.skip(1)) {
+      if (m == prev + 1) { prev = m; continue; }
+      runs.add(start == prev
+          ? names[start - 1]
+          : '${names[start - 1]} – ${names[prev - 1]}');
+      start = prev = m;
+    }
+    runs.add(start == prev
+        ? names[start - 1]
+        : '${names[start - 1]} – ${names[prev - 1]}');
+    return runs.join(', ');
   }
 
   Map<String, dynamic> toJson() => {
@@ -449,12 +466,21 @@ class UserProfile {
         'updated_at': DateTime.now().toUtc().toIso8601String(),
       };
 
+  /// Columns present in EVERY deployed profiles table (fix list 9:
+  /// the live table lacked student_level/gender/avatar, so even the
+  /// old core fallback failed with PGRST204 -> "Could not save").
   Map<String, dynamic> toCoreRow() => {
         'id': id, 'email': email, 'college': college,
         'full_name': fullName, 'department': department, 'role': role,
-        'student_level': studentLevel, 'gender': gender, 'avatar': avatar,
+        'phone': phone,
         'updated_at': DateTime.now().toUtc().toIso8601String(),
       };
+
+  bool get isComplete =>
+      fullName.trim().length >= 3 &&
+      department.trim().length >= 2 &&
+      role.isNotEmpty &&
+      gender.isNotEmpty;
 
   factory UserProfile.fromSupabaseRow(Map<String, dynamic> j) => UserProfile(
         id: j['id'] as String,

@@ -173,7 +173,10 @@ class PlantRepository {
       // A signed-in account without a profile can never submit, so
       // fail loudly here instead of queueing forever as "offline".
       await refreshAdminStatus();
-      final profile = await fetchProfile();
+      // Admin is above the profile rules; everyone else gets a
+      // profile row auto-created so submission can never be
+      // blocked by a missing row (fix list 9 item 14).
+      final profile = await ensureProfile();
       if (profile == null && !isAdminLoggedIn) {
         return const SubmitResult(false, error: 'profile_missing');
       }
@@ -586,32 +589,38 @@ class PlantRepository {
   Future<bool> saveProfile(UserProfile profile) async {
     lastProfileError = '';
     var row = profile.toSupabaseRow();
-    for (var attempt = 0; attempt < 3; attempt++) {
+    // Fix list 9 (database first): the live profiles table was
+    // missing columns the app writes, so EVERY save was rejected.
+    // Now: on PGRST204 drop exactly the named missing column and
+    // retry, until the row fits the real table. Migration fix9
+    // adds the columns; this keeps saves working either way.
+    for (var attempt = 0; attempt < 24; attempt++) {
       try {
         await _db.from('profiles').upsert(row)
             .select('id').single().timeout(const Duration(seconds: 10));
         break;
       } on PostgrestException catch (e) {
         lastProfileError = '${e.code}: ${e.message}';
-        // Username taken by another account: retry with a numeric
-        // suffix instead of failing the whole save (item 21).
         if (e.code == '23505' &&
             e.message.toLowerCase().contains('username') &&
-            attempt < 2) {
+            row.containsKey('username')) {
           row = Map<String, dynamic>.from(row);
           row['username'] =
               '${profile.username}${DateTime.now().millisecondsSinceEpoch % 1000}';
           continue;
         }
-        // Core-column fallback ONLY when optional columns are
-        // missing (PGRST204).
         if (e.code == 'PGRST204') {
-          try {
-            await _db.from('profiles').upsert(profile.toCoreRow())
-                .select('id').single().timeout(const Duration(seconds: 10));
-            break;
-          } catch (_) {
-            return false;
+          final m = RegExp(r"'([a-z_]+)' column").firstMatch(e.message);
+          final col = m?.group(1);
+          if (col != null && row.containsKey(col) &&
+              col != 'id' && col != 'email') {
+            row = Map<String, dynamic>.from(row)..remove(col);
+            continue;
+          }
+          // Unknown missing column: core columns only.
+          if (row.length > profile.toCoreRow().length) {
+            row = profile.toCoreRow();
+            continue;
           }
         }
         return false;
@@ -620,8 +629,42 @@ class PlantRepository {
         return false;
       }
     }
+    // Read-back verify: saved means the DATABASE has it (name too,
+    // when a name was sent) — never trust the success response.
     final back = await fetchProfile();
-    return back != null && back.id == profile.id;
+    if (back == null || back.id != profile.id) return false;
+    if (profile.fullName.trim().isNotEmpty &&
+        back.fullName.trim() != profile.fullName.trim()) {
+      lastProfileError = 'readback mismatch: name not stored';
+      return false;
+    }
+    return true;
+  }
+
+  /// Guarantees a profiles row for the signed-in account (fix
+  /// list 9): Google/OTP accounts with no row (and the admin)
+  /// get a minimal row from auth metadata instead of being
+  /// blocked by "complete your profile" forever. Returns the
+  /// profile, or null only when signed out / truly unreachable.
+  Future<UserProfile?> ensureProfile() async {
+    final uid = currentUserId;
+    if (uid == null) return null;
+    final existing = await fetchProfile();
+    if (existing != null) return existing;
+    final user = _db.auth.currentUser;
+    final meta = user?.userMetadata ?? const {};
+    final name = ('${meta['full_name'] ?? meta['name'] ?? ''}').trim();
+    final email = currentEmail ?? '';
+    final seed = UserProfile(
+      id: uid,
+      email: email,
+      fullName: name,
+      username: email.contains('@')
+          ? email.split('@').first.replaceAll(RegExp(r'[^a-z0-9._]'), '')
+          : '',
+    );
+    if (await saveProfile(seed)) return fetchProfile() ?? seed;
+    return null;
   }
 
   /// True when a profile already exists for this email (signup

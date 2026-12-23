@@ -65,7 +65,7 @@ BASE_ITEMS = [
     ('android:navigationBarColor', GREEN),
     ('android:windowLightStatusBar', 'false'),
 ]
-V31_ITEMS = BASE_ITEMS + [('android:windowSplashScreenBackground', GREEN)]
+V31_ITEMS = BASE_ITEMS + [('android:windowSplashScreenBackground', GREEN), ('android:windowSplashScreenAnimatedIcon', '@drawable/ic_launcher_foreground')]
 RES = 'android/app/src/main/res'
 
 launch_bg = (
@@ -204,9 +204,29 @@ for D in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
   mkdir -p "android/app/src/main/res/mipmap-$D"
   cp "assets/icon/ic_launcher_$D.png" "android/app/src/main/res/mipmap-$D/ic_launcher.png"
 done
-# Adaptive-icon XML from flutter create would override the PNG on new
-# Android versions; remove it so the supplied icon shows everywhere.
-rm -rf android/app/src/main/res/mipmap-anydpi-v26
+# Adaptive icon + Android 12 splash (fix list 9 item 10): the old
+# launcher PNGs have a white background, so the splash showed a
+# small logo in a white box on black. Use the supplied
+# TRANSPARENT artwork as foreground on deep green instead:
+# large logo, no white box, smooth edges.
+mkdir -p android/app/src/main/res/drawable-nodpi
+cp assets/icon/app_icon_1024.png \
+  android/app/src/main/res/drawable-nodpi/ic_launcher_foreground.png
+mkdir -p android/app/src/main/res/mipmap-anydpi-v26
+cat > android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background"/>
+    <foreground android:drawable="@drawable/ic_launcher_foreground"/>
+</adaptive-icon>
+XML
+mkdir -p android/app/src/main/res/values
+cat > android/app/src/main/res/values/ic_launcher_background.xml <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#0D5C2E</color>
+</resources>
+XML
 
 # Firebase push (free FCM): only when google-services.json is committed
 # at repo root (it is not secret). Without it the app still builds and
@@ -242,21 +262,3 @@ PYEOF
 fi
 
 echo "Setup complete: android/ generated, permissions + label + icon patched."
-
-# flutter_local_notifications requires core library desugaring
-python3 - <<'PYEOF'
-import re
-p='android/app/build.gradle.kts'
-s=open(p).read()
-if 'isCoreLibraryDesugaringEnabled' not in s:
-    s=s.replace('compileOptions {','compileOptions {\n        isCoreLibraryDesugaringEnabled = true',1)
-if 'desugar_jdk_libs' not in s:
-    if 'dependencies {' in s:
-        s=s.replace('dependencies {','dependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")',1)
-    else:
-        s+='\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
-open(p,'w').write(s)
-PYEOF
-
-# Fix nullable Position access in v1.7.0 main.dart
-sed -i 's/pos\.latitude/pos!.latitude/g; s/pos\.longitude/pos!.longitude/g' lib/main.dart

@@ -38,7 +38,7 @@ Future<void> main() async {
   runApp(const FloraApp());
 }
 
-const String kAppVersion = '1.7.0';
+const String kAppVersion = '1.8.0';
 /// True while turn-by-turn navigation runs: shell hides bottom nav.
 final ValueNotifier<bool> kNavigationActive = ValueNotifier<bool>(false);
 
@@ -994,6 +994,7 @@ class _FloraAppState extends State<FloraApp> {
   final PlantRepository _repo = PlantRepository();
   final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
   bool _loading = true;
+  bool _splash = true;
   String _loadStatus = 'loadingCampus';
   _UpdateState _updateState = _UpdateState.checking;
   _UpdateInfo? _updateInfo;
@@ -1065,6 +1066,10 @@ class _FloraAppState extends State<FloraApp> {
     super.initState();
     _load();
     _subscribeRealtime();
+    // Splash logo scale-up (item 10), then welcome preload page.
+    Timer(const Duration(milliseconds: 1600), () {
+      if (mounted) setState(() => _splash = false);
+    });
   }
 
   @override
@@ -1458,7 +1463,10 @@ class _FloraAppState extends State<FloraApp> {
             child: child,
           ),
         ),
-        child: _loading
+        child: _splash
+            ? const KeyedSubtree(
+                key: ValueKey('splash'), child: SplashPage())
+            : _loading
             ? KeyedSubtree(
                 key: const ValueKey('welcome'),
                 child: WelcomePage(
@@ -1498,6 +1506,66 @@ class _FloraAppState extends State<FloraApp> {
                         key: const ValueKey('main'),
                         child: MainShell(data: _data, initialTab: _returnTab),
                       ),
+      ),
+    );
+  }
+}
+
+
+/// First screen (fix list 9 item 10): supplied logo LARGE, smooth
+/// scale-up, deep-green background — no white box, no rough edge.
+class SplashPage extends StatefulWidget {
+  const SplashPage({super.key});
+  @override
+  State<SplashPage> createState() => _SplashPageState();
+}
+
+class _SplashPageState extends State<SplashPage>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 1300))
+    ..forward();
+  @override
+  void dispose() { _c.dispose(); super.dispose(); }
+  @override
+  Widget build(BuildContext context) {
+    final scale = Tween<double>(begin: 0.72, end: 1.0).animate(
+        CurvedAnimation(parent: _c, curve: Curves.easeOutCubic));
+    final fade = CurvedAnimation(parent: _c, curve: Curves.easeOut);
+    return Scaffold(
+      backgroundColor: const Color(0xFF04150D),
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: RadialGradient(
+            center: Alignment(0, -0.15), radius: 1.1,
+            colors: [Color(0xFF14532D), Color(0xFF04150D)],
+          ),
+        ),
+        child: Center(
+          child: FadeTransition(
+            opacity: fade,
+            child: ScaleTransition(
+              scale: scale,
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Image.asset('assets/icon/app_icon_1024.png',
+                    width: 300, height: 300, fit: BoxFit.contain,
+                    filterQuality: FilterQuality.high),
+                const Text.rich(TextSpan(children: [
+                  TextSpan(text: 'CAMPUS ',
+                      style: TextStyle(color: Color(0xFFFBBF24))),
+                  TextSpan(text: 'FLORA',
+                      style: TextStyle(color: Color(0xFF4ADE80))),
+                ]), style: TextStyle(
+                    fontSize: 30, fontWeight: FontWeight.w800,
+                    letterSpacing: 1.5)),
+                const SizedBox(height: 6),
+                const Text('EXPLORE YOUR CAMPUS',
+                    style: TextStyle(color: Colors.white70,
+                        fontSize: 11, letterSpacing: 4)),
+              ]),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -2387,10 +2455,31 @@ class ProfileFormState extends State<ProfileForm> {
         const SizedBox(height: 12),
         Autocomplete<String>(
           initialValue: TextEditingValue(text: favouritePlant),
-          optionsBuilder: (v) {
+          // Item 7: realtime suggestions — campus species instantly,
+          // then GBIF species search (typing "Artocarp" suggests
+          // Artocarpus heterophyllus etc. even if not on campus).
+          optionsBuilder: (v) async {
             final q = v.text.trim().toLowerCase();
             if (q.isEmpty) return const Iterable<String>.empty();
-            return widget.species.where((sp) => sp.englishName.toLowerCase().contains(q) || sp.banglaName.contains(q) || sp.scientificName.toLowerCase().contains(q)).map((sp) => sp.scientificName).take(8);
+            final local = widget.species
+                .where((sp) =>
+                    sp.englishName.toLowerCase().contains(q) ||
+                    sp.banglaName.contains(q) ||
+                    sp.scientificName.toLowerCase().contains(q))
+                .map((sp) => sp.scientificName)
+                .toList();
+            if (q.length < 3) return local.take(8);
+            try {
+              final remote =
+                  await PlantInfoService().gbifSuggest(v.text.trim());
+              final seen = local.map((e) => e.toLowerCase()).toSet();
+              for (final r in remote) {
+                if (seen.add(r.scientificName.toLowerCase())) {
+                  local.add(r.scientificName);
+                }
+              }
+            } catch (_) {}
+            return local.take(10);
           },
           onSelected: (v) => setState(() => favouritePlant = v),
           fieldViewBuilder: (context, controller, focus, _) => TextField(controller: controller, focusNode: focus, decoration: _dec(l.t('favouritePlant'), hint: l.t('searchHint')), onChanged: (v) => favouritePlant = v.trim()),
@@ -2600,9 +2689,18 @@ class _AuthPageState extends State<AuthPage> {
 
   Future<void> _afterGoogleLogin() async {
     await widget.data.repo.refreshAdminStatus();
-    final profile = await widget.data.repo.fetchProfile();
+    // Admin is above all profile rules (item 13): login alone
+    // opens the app with the admin panel, never a profile gate.
+    if (widget.data.repo.isAdminLoggedIn) {
+      await widget.data.repo.ensureProfile();
+      if (!mounted) return;
+      widget.onDone();
+      if (Navigator.of(context).canPop()) Navigator.of(context).pop();
+      return;
+    }
+    final profile = await widget.data.repo.ensureProfile();
     if (!mounted) return;
-    if (profile != null) {
+    if (profile != null && profile.isComplete) {
       widget.onDone();
       if (Navigator.of(context).canPop()) Navigator.of(context).pop();
     } else {
@@ -4019,7 +4117,21 @@ class _MainShellState extends State<MainShell> {
 class _WeatherData {
   final Map<String, num> v;
   final DateTime at;
-  const _WeatherData(this.v, this.at);
+  final List<(String, num, num)> hourly; // label, temp, code
+  final List<(String, num, num, num)> daily; // day, code, low, high
+  const _WeatherData(this.v, this.at,
+      [this.hourly = const [], this.daily = const []]);
+}
+
+IconData weatherIcon(num? code) {
+  final c = code?.toInt() ?? 3;
+  if (c == 0) return Icons.wb_sunny;
+  if (c <= 2) return Icons.wb_cloudy;
+  if (c == 3) return Icons.cloud;
+  if (c == 45 || c == 48) return Icons.foggy;
+  if (c >= 95) return Icons.thunderstorm;
+  if (c >= 71 && c <= 77) return Icons.ac_unit;
+  return Icons.umbrella;
 }
 
 Future<_WeatherData?> fetchWeather(LatLng coords) async {
@@ -4034,7 +4146,7 @@ Future<_WeatherData?> fetchWeather(LatLng coords) async {
               'apparent_temperature,dew_point_2m,pressure_msl,cloud_cover,'
               'precipitation,rain,weather_code,wind_speed_10m,'
               'wind_direction_10m,wind_gusts_10m'
-              '&hourly=uv_index&forecast_days=1&timezone=auto'))
+              '&hourly=uv_index,temperature_2m,weather_code''&daily=weather_code,temperature_2m_max,temperature_2m_min''&forecast_days=7&timezone=auto'))
           .timeout(const Duration(seconds: 10)),
       http
           .get(Uri.parse(
@@ -4098,7 +4210,47 @@ Future<_WeatherData?> fetchWeather(LatLng coords) async {
       });
     }
     if (out.isEmpty) return null;
-    return _WeatherData(out, DateTime.now());
+    var hourly = <(String, num, num)>[];
+    var daily = <(String, num, num, num)>[];
+    if (results[0].statusCode == 200) {
+      try {
+        final j = jsonDecode(results[0].body) as Map<String, dynamic>;
+        final h = (j['hourly'] as Map?) ?? const {};
+        final times = (h['time'] as List?) ?? const [];
+        final temps = (h['temperature_2m'] as List?) ?? const [];
+        final codes = (h['weather_code'] as List?) ?? const [];
+        final now = DateTime.now();
+        for (var i = 0; i < times.length && hourly.length < 12; i++) {
+          final t = DateTime.tryParse('${times[i]}');
+          if (t == null || t.isBefore(now.subtract(const Duration(hours: 1)))) {
+            continue;
+          }
+          final label = i == 0 || hourly.isEmpty
+              ? 'Now'
+              : '${t.hour % 12 == 0 ? 12 : t.hour % 12}'
+                  '${t.hour < 12 ? 'AM' : 'PM'}';
+          hourly.add((label,
+              temps[i] is num ? temps[i] as num : 0,
+              i < codes.length && codes[i] is num ? codes[i] as num : 3));
+        }
+        final d = (j['daily'] as Map?) ?? const {};
+        final dTimes = (d['time'] as List?) ?? const [];
+        final dCodes = (d['weather_code'] as List?) ?? const [];
+        final dMax = (d['temperature_2m_max'] as List?) ?? const [];
+        final dMin = (d['temperature_2m_min'] as List?) ?? const [];
+        const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+        for (var i = 0; i < dTimes.length && i < 7; i++) {
+          final t = DateTime.tryParse('${dTimes[i]}');
+          daily.add((
+            i == 0 ? 'Today' : (t == null ? '' : days[t.weekday - 1]),
+            i < dCodes.length && dCodes[i] is num ? dCodes[i] as num : 3,
+            i < dMin.length && dMin[i] is num ? dMin[i] as num : 0,
+            i < dMax.length && dMax[i] is num ? dMax[i] as num : 0,
+          ));
+        }
+      } catch (_) {}
+    }
+    return _WeatherData(out, DateTime.now(), hourly, daily);
   } catch (_) {
     return null;
   }
@@ -4217,17 +4369,31 @@ class _HeroWeatherLineState extends State<HeroWeatherLine> {
   }
 
   Widget _item(IconData icon, String label, String value) {
+    // Item 5: clear space between icon and text, values never run
+    // into each other; tapping any value opens the dashboard.
     return Tooltip(
       message: label,
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(icon, size: 19, color: const Color(0xFFB6FF7A)),
-        const SizedBox(width: 3),
-        Text(value,
-            style: const TextStyle(
-                color: Colors.white,
-                fontSize: 15,
-                fontWeight: FontWeight.w800)),
-      ]),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: () => Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => WeatherDashboardPage(
+                data: widget.data, position: widget.position))),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 18, color: const Color(0xFFB6FF7A)),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(value,
+                  maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w800)),
+            ),
+          ]),
+        ),
+      ),
     );
   }
 
@@ -4298,6 +4464,28 @@ class _HeroWeatherLineState extends State<HeroWeatherLine> {
 
 }
 
+class _TempLinePainter extends CustomPainter {
+  final List<double> temps; final double lo, hi;
+  const _TempLinePainter(this.temps, this.lo, this.hi);
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (temps.length < 2) return;
+    final span = (hi - lo).abs() < 1 ? 1.0 : hi - lo;
+    final paint = Paint()
+      ..color = kGreen700 ..strokeWidth = 3
+      ..style = PaintingStyle.stroke ..strokeCap = StrokeCap.round;
+    final path = Path();
+    for (var i = 0; i < temps.length; i++) {
+      final x = size.width * i / (temps.length - 1);
+      final y = size.height - 6 - (temps[i] - lo) / span * (size.height - 12);
+      i == 0 ? path.moveTo(x, y) : path.lineTo(x, y);
+    }
+    canvas.drawPath(path, paint);
+  }
+  @override
+  bool shouldRepaint(_TempLinePainter old) => old.temps != temps;
+}
+
 /// Real-time weather dashboard (ℹ on the hero): every live value
 /// in cards, auto-refreshing, magnetic field from the phone sensor.
 class WeatherDashboardPage extends StatefulWidget {
@@ -4355,6 +4543,91 @@ class _WeatherDashboardPageState extends State<WeatherDashboardPage> {
     if (fresh != null && mounted) setState(() => _weather = fresh);
   }
 
+  Widget _hourlyCard() {
+    final hourly = _weather!.hourly;
+    final temps = [for (final h in hourly) h.$2.toDouble()];
+    final lo = temps.reduce(math.min), hi = temps.reduce(math.max);
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(color: Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: const Color(0xFFDCE8DC))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('Hourly forecast',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 12),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(children: [
+            for (final h in hourly)
+              SizedBox(width: 58, child: Column(children: [
+                Text(h.$1, style: const TextStyle(color: Colors.black54)),
+                const SizedBox(height: 6),
+                Icon(weatherIcon(h.$3), color: kGreen700),
+                const SizedBox(height: 6),
+                Text('${h.$2.round()}°',
+                    style: const TextStyle(fontWeight: FontWeight.w800)),
+              ])),
+          ]),
+        ),
+        const SizedBox(height: 8),
+        SizedBox(height: 56, width: double.infinity,
+          child: CustomPaint(painter: _TempLinePainter(temps, lo, hi))),
+      ]),
+    );
+  }
+
+  Widget _dailyCard() {
+    final daily = _weather!.daily;
+    final lo = daily.map((d) => d.$3.toDouble()).reduce(math.min);
+    final hi = daily.map((d) => d.$4.toDouble()).reduce(math.max);
+    final span = (hi - lo).abs() < 1 ? 1.0 : hi - lo;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(color: Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: const Color(0xFFDCE8DC))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('7-day forecast',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 10),
+        for (final d in daily)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 5),
+            child: Row(children: [
+              SizedBox(width: 52, child: Text(d.$1,
+                  style: const TextStyle(fontWeight: FontWeight.w700))),
+              Icon(weatherIcon(d.$2), color: kGreen700, size: 22),
+              const SizedBox(width: 10),
+              Text('${d.$3.round()}°',
+                  style: const TextStyle(color: Colors.black54)),
+              const SizedBox(width: 8),
+              Expanded(child: LayoutBuilder(builder: (_, box) {
+                final left = (d.$3 - lo) / span * box.maxWidth;
+                final width =
+                    math.max(14.0, (d.$4 - d.$3) / span * box.maxWidth);
+                return Stack(children: [
+                  Container(height: 8,
+                      decoration: BoxDecoration(
+                          color: const Color(0xFFE5E7EB),
+                          borderRadius: BorderRadius.circular(99))),
+                  Positioned(left: left, child: Container(
+                      height: 8, width: width,
+                      decoration: BoxDecoration(
+                          gradient: const LinearGradient(colors: [
+                            Color(0xFF7CC7FF), Color(0xFFFFB347)]),
+                          borderRadius: BorderRadius.circular(99)))),
+                ]);
+              })),
+              const SizedBox(width: 8),
+              Text('${d.$4.round()}°',
+                  style: const TextStyle(fontWeight: FontWeight.w800)),
+            ]),
+          ),
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = widget.data.l;
@@ -4394,30 +4667,62 @@ class _WeatherDashboardPageState extends State<WeatherDashboardPage> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            // Approved redesign (items 3-4): big temp hero,
+            // warning pill, then hourly + 7-day chart sections.
             Container(
-              padding: const EdgeInsets.all(18),
+              padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
                 gradient: const LinearGradient(
-                    colors: [kGreen700, kGreen900]),
-                borderRadius: BorderRadius.circular(22),
+                    begin: Alignment.topLeft, end: Alignment.bottomRight,
+                    colors: [Color(0xFF0E7A4A), Color(0xFF083B2A)]),
+                borderRadius: BorderRadius.circular(24),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(l.t(weatherEffectKey(w)),
-                      style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 4),
-                  Text(
-                      '${l.t('weatherLive')} · '
-                      '${_coords.latitude.toStringAsFixed(4)}, '
-                      '${_coords.longitude.toStringAsFixed(4)}',
-                      style: const TextStyle(color: Colors.white70)),
+                  Row(children: [
+                    Expanded(child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(fmt('temp', 0, '°'),
+                            style: const TextStyle(color: Colors.white,
+                                fontSize: 58, fontWeight: FontWeight.w800,
+                                height: 1)),
+                        Text('${l.t('feelsLike')} ${fmt('feels', 1, '°')}'
+                            ' · Pabna · Live',
+                            style: const TextStyle(color: Colors.white70)),
+                      ],
+                    )),
+                    Icon(weatherIcon(w?['code']),
+                        color: Colors.white, size: 64),
+                  ]),
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 9),
+                    decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.18),
+                        borderRadius: BorderRadius.circular(14)),
+                    child: Row(children: [
+                      const Icon(Icons.warning_amber,
+                          color: Color(0xFFFDE68A), size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(l.t(weatherEffectKey(w)),
+                          style: const TextStyle(color: Colors.white,
+                              fontWeight: FontWeight.w700))),
+                    ]),
+                  ),
                 ],
               ),
             ),
+            if ((_weather?.hourly ?? const []).isNotEmpty) ...[
+              const SizedBox(height: 14),
+              _hourlyCard(),
+            ],
+            if ((_weather?.daily ?? const []).isNotEmpty) ...[
+              const SizedBox(height: 14),
+              _dailyCard(),
+            ],
             const SizedBox(height: 14),
             GridView.count(
               crossAxisCount: 2,
@@ -5210,6 +5515,11 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
   double? _remainingS;
   String _nextTurn = '';
   double _heading = 0;
+  bool _headingKnown = false;
+  StreamSubscription<MagnetometerEvent>? _navMagSub;
+  StreamSubscription<AccelerometerEvent>? _navAccSub;
+  List<double>? _accel;
+  List<double>? _mag;
   double _mapRotation = 0;
   AnimationController? _rotateAnim;
   StreamSubscription<Position>? _posSub;
@@ -5334,7 +5644,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
         }
         return last != null;
       }
-      setState(() { _myPos = LatLng(pos!.latitude, pos.longitude); if (pos.heading >= 0) _heading = pos.heading; });
+      setState(() { _myPos = LatLng(pos!.latitude, pos.longitude); if (pos.heading > 0) { _heading = pos.heading; _headingKnown = true; } });
       if (move) _animatedMove(_myPos!, 17.5);
       return true;
     } catch (_) {
@@ -5373,6 +5683,101 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
     anim.addListener(() => _controller.rotate(begin + delta * anim.value));
     _rotateAnim!.forward();
   }
+  /// Smooth rotate to a target map rotation (shortest arc).
+  void _rotateTo(double target) {
+    final begin = _controller.camera.rotation;
+    var delta = (target - begin) % 360;
+    if (delta > 180) delta -= 360;
+    if (delta < -180) delta += 360;
+    if (delta.abs() < 1.5) return;
+    _rotateAnim?.dispose();
+    _rotateAnim = AnimationController(
+        vsync: this, duration: const Duration(milliseconds: 550));
+    final anim = CurvedAnimation(
+        parent: _rotateAnim!, curve: Curves.easeInOutCubic);
+    anim.addListener(() => _controller.rotate(begin + delta * anim.value));
+    _rotateAnim!.forward();
+  }
+
+  /// Bearing of the route ahead (lookahead ~20 m along the line).
+  /// Rotating the map by -bearing keeps the line ALWAYS straight
+  /// up in front of the phone, auto-turning at every corner
+  /// (fix list 9 item 9) — works standing still too.
+  double? _routeBearing() {
+    if (_routePoints.length < 2) return null;
+    var travelled = 0.0;
+    var target = _routePoints.last;
+    for (var i = 0; i < _routePoints.length - 1; i++) {
+      final a = _routePoints[i], b = _routePoints[i + 1];
+      travelled += haversineMeters(
+          a.latitude, a.longitude, b.latitude, b.longitude);
+      target = b;
+      if (travelled >= 20) break;
+    }
+    final a = _routePoints.first;
+    final y = math.sin((target.longitude - a.longitude) * math.pi / 180) *
+        math.cos(target.latitude * math.pi / 180);
+    final x = math.cos(a.latitude * math.pi / 180) *
+            math.sin(target.latitude * math.pi / 180) -
+        math.sin(a.latitude * math.pi / 180) *
+            math.cos(target.latitude * math.pi / 180) *
+            math.cos((target.longitude - a.longitude) * math.pi / 180);
+    return (math.atan2(y, x) * 180 / math.pi + 360) % 360;
+  }
+
+  /// Real compass heading (tilt-compensated accel + magnetometer)
+  /// so heading updates when the phone turns in hand, not only
+  /// while walking (GPS course alone stuck at 0° N).
+  void _startCompass() {
+    _navMagSub?.cancel();
+    _navAccSub?.cancel();
+    try {
+      _navAccSub = accelerometerEventStream(
+              samplingPeriod: const Duration(milliseconds: 200))
+          .listen((e) { _accel = [e.x, e.y, e.z]; _compassUpdate(); },
+              onError: (_) {});
+      _navMagSub = magnetometerEventStream(
+              samplingPeriod: const Duration(milliseconds: 200))
+          .listen((e) { _mag = [e.x, e.y, e.z]; _compassUpdate(); },
+              onError: (_) {});
+    } catch (_) {}
+  }
+
+  void _compassUpdate() {
+    final a = _accel, m = _mag;
+    if (a == null || m == null || !_navActive) return;
+    final norm = math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+    if (norm < 1) return;
+    final ax = a[0] / norm, ay = a[1] / norm, az = a[2] / norm;
+    // East = mag x accel(up), North = up x East (Android formula).
+    var ex = m[1] * az - m[2] * ay;
+    var ey = m[2] * ax - m[0] * az;
+    var ez = m[0] * ay - m[1] * ax;
+    final eNorm = math.sqrt(ex * ex + ey * ey + ez * ez);
+    if (eNorm < 0.1) return;
+    ex /= eNorm; ey /= eNorm; ez /= eNorm;
+    final nx = ay * ez - az * ey;
+    final ny = az * ex - ax * ez;
+    var azimuth = math.atan2(ey, ny) * 180 / math.pi;
+    // ignore: unused_local_variable
+    final _unused = nx;
+    azimuth = (azimuth + 360) % 360;
+    // Circular smoothing.
+    final cur = _heading * math.pi / 180;
+    final nxt = azimuth * math.pi / 180;
+    final sx = math.cos(cur) * 0.8 + math.cos(nxt) * 0.2;
+    final sy = math.sin(cur) * 0.8 + math.sin(nxt) * 0.2;
+    final smoothed = (math.atan2(sy, sx) * 180 / math.pi + 360) % 360;
+    if (mounted && (smoothed - _heading).abs() > 1) {
+      setState(() { _heading = smoothed; _headingKnown = true; });
+    }
+  }
+
+  void _stopCompass() {
+    _navMagSub?.cancel(); _navMagSub = null;
+    _navAccSub?.cancel(); _navAccSub = null;
+  }
+
   String get _cardinal { const d=['N','NE','E','SE','S','SW','W','NW']; return d[((_heading+22.5)%360/45).floor()]; }
 
   // ---- Walking route (OSRM foot profile, key-less) ----
@@ -5568,9 +5973,14 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
       _arrivedShown = false;
       _lastReroute = DateTime.now();
     });
+    _startCompass();
     try {
-      _animatedMove(_myPos!, 18.0,
+      // Start: zoom to my location AND rotate so the route line
+      // is straight ahead immediately (item 9).
+      _animatedMove(_myPos!, 18.5,
           duration: const Duration(milliseconds: 800));
+      final bearing = _routeBearing();
+      if (bearing != null) _rotateTo(-bearing);
     } catch (_) {}
     _posSub = Geolocator.getPositionStream(
       locationSettings: const LocationSettings(
@@ -5646,7 +6056,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
     setState(() {
       _myPos = here;
       _origin = here; // line end stays glued to the user
-      if (pos.heading >= 0 && (pos.speed > 0.3 || pos.headingAccuracy > 0 && pos.headingAccuracy < 30)) _heading = pos.heading;
+      if (pos.heading > 0 && pos.speed > 0.8) { _heading = pos.heading; _headingKnown = true; }
       _remainingM = remaining;
       _remainingS = remaining / 1.25;
       if (_routeFallback) {
@@ -5667,17 +6077,12 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
       }
     });
     try {
-      _animatedMove(here, math.max(_controller.camera.zoom, 18.0),
+      _animatedMove(here, math.max(_controller.camera.zoom, 18.5),
           duration: const Duration(milliseconds: 700));
-      // Heading-up: map rotates with the phone so the road ahead
-      // always points straight up, like Google Maps navigation.
-      final target = -_heading;
-      var delta = (target - _controller.camera.rotation) % 360;
-      if (delta > 180) delta -= 360;
-      if (delta < -180) delta += 360;
-      if (delta.abs() > 2) {
-        _controller.rotate(_controller.camera.rotation + delta * 0.35);
-      }
+      // Route-up: line always straight ahead; map auto-rotates
+      // smoothly through each turn (item 9).
+      final bearing = _routeBearing();
+      if (bearing != null) _rotateTo(-bearing);
     } catch (_) {}
     if (toDest <= 5 && !_arrivedShown) {
       _arrivedShown = true;
@@ -5717,6 +6122,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
   }
 
   void _stopActive() {
+    _stopCompass();
     try { _resetNorth(); } catch (_) {}
     _posSub?.cancel();
     _posSub = null;
@@ -5725,6 +6131,8 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
   }
 
   void _clearSelection() {
+    _stopCompass();
+    try { _resetNorth(); } catch (_) {}
     _posSub?.cancel();
     _posSub = null;
     setState(() {
@@ -5740,6 +6148,8 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
 
   void _finishNavigation({required bool arrived}) {
     final dest = _selected;
+    _stopCompass();
+    try { _resetNorth(); } catch (_) {}
     _posSub?.cancel();
     _posSub = null;
     setState(() {
@@ -6273,7 +6683,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
                   AnimatedRotation(turns: -_mapRotation / 360, duration: const Duration(milliseconds: 300), curve: Curves.easeOut,
                     child: const Icon(Icons.navigation, color: Colors.red, size: 24)),
                   const Positioned(top: 2, child: Text('N', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Colors.red))),
-                  Positioned(bottom: 2, child: Text('${_heading.round()}° $_cardinal', style: const TextStyle(fontSize: 8.5, fontWeight: FontWeight.w700, color: kGreen800))),
+                  Positioned(bottom: 2, child: Text(_headingKnown ? '${_heading.round()}° $_cardinal' : '--°', style: const TextStyle(fontSize: 8.5, fontWeight: FontWeight.w700, color: kGreen800))),
                 ]))))),
           Positioned(
             right: 12,
@@ -6409,7 +6819,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             Text(_nextTurn.isEmpty ? '${s.englishName} · ${s.banglaName}' : _nextTurn, maxLines: 1, overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
-            Text('${formatDistance(_remainingM ?? _routeDistanceM)} · $remainMin ${l.t('minWalk')} · ${l.t('heading')} ${_heading.round()}° $_cardinal',
+            Text('${formatDistance(_remainingM ?? _routeDistanceM)} · $remainMin ${l.t('minWalk')} · ${l.t('heading')} ${_headingKnown ? '${_heading.round()}° $_cardinal' : '--°'}',
               style: const TextStyle(color: kGreen700, fontWeight: FontWeight.w700, fontSize: 12.5)),
           ])),
           FilledButton.icon(style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700, visualDensity: VisualDensity.compact),
@@ -6725,8 +7135,10 @@ class PlantPhotoStrip extends StatelessWidget {
   }
 }
 
-/// College information from Wikipedia (full extract, both
-/// languages), opened from the college logo box on Home.
+/// College information — Wikipedia infobox style (fix list 9
+/// items 1-2). Parses the LIVE Wikipedia wikitext on every open,
+/// so when Wikipedia changes, the app changes automatically:
+/// infobox rows, departments, history, alumni, gallery.
 class CollegeInfoPage extends StatefulWidget {
   final AppData data;
   const CollegeInfoPage({super.key, required this.data});
@@ -6735,53 +7147,181 @@ class CollegeInfoPage extends StatefulWidget {
 }
 
 class _CollegeInfoPageState extends State<CollegeInfoPage> {
-  String _title = '';
-  String _extract = '';
-  String _image = '';
-  String _url = '';
   bool _loading = true;
+  String _name = 'Government Edward College, Pabna';
+  String _nativeName = 'সরকারি এডওয়ার্ড কলেজ, পাবনা';
+  List<(String, String)> _rows = [];
+  List<String> _departments = [];
+  List<String> _history = [];
+  List<String> _alumni = [];
+  List<String> _gallery = []; // file names
+  String _intro = '';
+  String _gateImage = '';
+  String _logoImage = '';
+  String _website = '';
 
   @override
   void initState() { super.initState(); _load(); }
 
-  Future<void> _load() async {
-    final bn = widget.data.lang == 1;
-    final tries = bn
-        ? [('bn', 'সরকারি এডওয়ার্ড কলেজ, পাবনা'), ('en', 'Govt. Edward College, Pabna')]
-        : [('en', 'Govt. Edward College, Pabna'), ('bn', 'সরকারি এডওয়ার্ড কলেজ, পাবনা')];
-    for (final (code, title) in tries) {
-      try {
-        final uri = Uri.https('$code.wikipedia.org', '/w/api.php', {
-          'action': 'query', 'prop': 'extracts|pageimages',
-          'explaintext': '1', 'redirects': '1', 'titles': title,
-          'piprop': 'original|thumbnail', 'pithumbsize': '800',
-          'format': 'json',
-        });
-        final res = await http.get(uri).timeout(const Duration(seconds: 12));
-        if (res.statusCode != 200) continue;
-        final pages = ((jsonDecode(res.body)['query'] as Map?)?['pages']
-                as Map?) ?? const {};
-        for (final page in pages.values) {
-          if (page is! Map) continue;
-          final extract = (page['extract'] ?? '').toString().trim();
-          if (extract.isEmpty) continue;
-          if (!mounted) return;
-          setState(() {
-            _title = (page['title'] ?? title).toString();
-            _extract = extract;
-            _image = (((page['thumbnail'] as Map?)?['source']) ??
-                    ((page['original'] as Map?)?['source']) ?? '')
-                .toString();
-            _url = 'https://$code.wikipedia.org/wiki/'
-                '${Uri.encodeComponent(_title.replaceAll(' ', '_'))}';
-            _loading = false;
-          });
-          return;
-        }
-      } catch (_) {}
-    }
-    if (mounted) setState(() => _loading = false);
+  String _clean(String v) {
+    var t = v;
+    t = t.replaceAll(RegExp(r'<ref[^>]*>.*?</ref>', dotAll: true), '');
+    t = t.replaceAll(RegExp(r'<ref[^>]*/>'), '');
+    t = t.replaceAllMapped(
+        RegExp(r'\{\{start date and age\s*\|\s*(\d{4})[^}]*\}\}'),
+        (m) => '${m.group(1)}; ${DateTime.now().year - int.parse(m.group(1)!)} years ago');
+    t = t.replaceAllMapped(RegExp(r'\{\{URL\|([^}|]+)[^}]*\}\}'),
+        (m) => m.group(1)!.replaceAll('https://', '').replaceAll('http://', ''));
+    t = t.replaceAll(RegExp(r'\{\{color box\|[^}]*\}\}'), '');
+    t = t.replaceAll(RegExp(r'\{\{sup\|[^}]*\}\}'), '');
+    t = t.replaceAllMapped(RegExp(r'\[\[File:[^|\]]+\|([^\]]*)\]\]'),
+        (m) => '');
+    t = t.replaceAllMapped(RegExp(r'\[\[([^|\]]+)\|([^\]]+)\]\]'),
+        (m) => m.group(2)!);
+    t = t.replaceAllMapped(RegExp(r'\[\[([^\]]+)\]\]'), (m) => m.group(1)!);
+    t = t.replaceAll('\u0027\u0027\u0027', '').replaceAll('\u0027\u0027', '');
+    t = t.replaceAll('<br>', '\n').replaceAll('<br/>', '\n');
+    t = t.replaceAll(RegExp(r'\{\{[^}]*\}\}'), '');
+    return t.trim();
   }
+
+  Future<String> _imageUrl(String file) async {
+    try {
+      final uri = Uri.https('en.wikipedia.org', '/w/api.php', {
+        'action': 'query', 'titles': 'File:$file',
+        'prop': 'imageinfo', 'iiprop': 'url', 'iiurlwidth': '800',
+        'format': 'json', 'formatversion': '2',
+      });
+      final r = await http.get(uri).timeout(const Duration(seconds: 10));
+      if (r.statusCode != 200) return '';
+      final pages = jsonDecode(r.body)['query']['pages'] as List;
+      final info = (pages.first['imageinfo'] as List?)?.first;
+      return (info?['thumburl'] ?? info?['url'] ?? '').toString();
+    } catch (_) { return ''; }
+  }
+
+  Future<void> _load() async {
+    try {
+      final uri = Uri.https('en.wikipedia.org', '/w/api.php', {
+        'action': 'parse', 'page': 'Govt. Edward College, Pabna',
+        'prop': 'wikitext', 'redirects': '1',
+        'format': 'json', 'formatversion': '2',
+      });
+      final r = await http.get(uri,
+          headers: {'User-Agent': 'CampusFloraExplorer/1.8 (educational)'})
+          .timeout(const Duration(seconds: 15));
+      if (r.statusCode != 200) throw Exception('wiki');
+      final text = jsonDecode(r.body)['parse']['wikitext'] as String;
+      // Infobox fields
+      final fields = <String, String>{};
+      final boxStart = text.indexOf('{{Infobox');
+      if (boxStart >= 0) {
+        var depth = 0, i = boxStart;
+        for (; i < text.length - 1; i++) {
+          if (text.substring(i, i + 2) == '{{') depth++;
+          if (text.substring(i, i + 2) == '}}') {
+            depth--;
+            if (depth == 0) break;
+          }
+        }
+        final box = text.substring(boxStart, i);
+        for (final line in box.split('\n')) {
+          final m = RegExp(r'^\s*\|\s*([a-z_]+)\s*=\s*(.*)$')
+              .firstMatch(line);
+          if (m != null) fields[m.group(1)!] = m.group(2)!.trim();
+        }
+      }
+      String f(String k) => _clean(fields[k] ?? '');
+      final rows = <(String, String)>[
+        ('Type', f('type')),
+        ('Established', f('established')),
+        ('Founder', f('founders')),
+        ('Academic affiliations', f('academic_affiliations')),
+        ('Principal', f('principal')),
+        ('Academic staff', f('academic_staff')),
+        ('Administrative staff', f('administrative_staff')),
+        ('Students', f('students')),
+        ('Undergraduates', f('undergrad')),
+        ('Postgraduates', f('postgrad')),
+        ('Other students', f('other_students')),
+        ('Location', [f('city'), f('state'), f('country')]
+            .where((e) => e.isNotEmpty).join(', ')),
+        ('Campus', f('campus')),
+        ('Language', f('language')),
+        ('Colours', f('colours')),
+        ('Website', f('website')),
+      ].where((e) => e.$2.isNotEmpty).toList();
+      // Sections
+      List<String> sectionLines(String name) {
+        final m = RegExp('==\\s*$name\\s*==([\\s\\S]*?)(?=\\n==[^=]|\\\$)')
+            .firstMatch(text);
+        if (m == null) return [];
+        return m.group(1)!.split('\n');
+      }
+      final departments = [
+        for (final l in sectionLines('Departments'))
+          if (l.trim().startsWith('*')) _clean(l.trim().substring(1))
+      ].where((e) => e.isNotEmpty).toList();
+      final history = [
+        for (final l in sectionLines('History'))
+          if (l.trim().isNotEmpty &&
+              !l.trim().startsWith('[[File') &&
+              !l.trim().startsWith('*'))
+            _clean(l)
+      ].where((e) => e.length > 20).toList();
+      final alumni = [
+        for (final l in sectionLines('Noble alumni'))
+          if (l.trim().startsWith('*')) _clean(l.trim().substring(1))
+      ].where((e) => e.isNotEmpty).toList();
+      final gallery = <String>[];
+      final gal = RegExp(r'<gallery>([\s\S]*?)</gallery>').firstMatch(text);
+      if (gal != null) {
+        for (final l in gal.group(1)!.split('\n')) {
+          final name = l.split('|').first.trim();
+          if (name.isNotEmpty) gallery.add(name.replaceAll('_', ' '));
+        }
+      }
+      final introMatch = RegExp(r"\}\}\s*\n\u0027\u0027\u0027([\s\S]*?)\n==")
+          .firstMatch(text);
+      final gate = await _imageUrl(
+          (fields['image'] ?? 'Edward College Gate.jpg').trim());
+      final logoFile = RegExp(r'File:([^|\]]+)')
+          .firstMatch(fields['logo'] ?? '')?.group(1)?.trim() ?? '';
+      final logo = logoFile.isEmpty ? '' : await _imageUrl(logoFile);
+      final galleryUrls = <String>[];
+      for (final g in gallery.take(8)) {
+        final u = await _imageUrl(g);
+        if (u.isNotEmpty) galleryUrls.add(u);
+      }
+      if (!mounted) return;
+      setState(() {
+        _name = f('name').isEmpty ? _name : f('name');
+        _nativeName =
+            f('native_name').isEmpty ? _nativeName : f('native_name');
+        _rows = rows;
+        _departments = departments;
+        _history = history;
+        _alumni = alumni;
+        _gallery = galleryUrls;
+        _intro = _clean(introMatch?.group(1) ?? '');
+        _gateImage = gate;
+        _logoImage = logo;
+        _website = f('website');
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Widget _section(String title, Widget child) => ExpansionTile(
+        title: Text(title,
+            style: const TextStyle(
+                fontSize: 20, fontWeight: FontWeight.w600)),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+        children: [child],
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -6789,109 +7329,143 @@ class _CollegeInfoPageState extends State<CollegeInfoPage> {
     return Scaffold(
       appBar: AppBar(title: Text(l.t('collegeInfo'))),
       body: _loading
-          ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-              const CircularProgressIndicator(color: kGreen700),
-              const SizedBox(height: 12), Text(l.t('loadingInfo')),
-            ]))
-          : _extract.isEmpty
-              ? Center(child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Text(l.t('couldNotLoadInfo'),
-                      textAlign: TextAlign.center)))
-              : ListView(padding: EdgeInsets.zero, children: [
-                  Stack(children: [
-                    if (_image.isNotEmpty)
-                      Image.network(_image,
-                          height: 240, width: double.infinity,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => Image.asset(
-                              'assets/images/welcome_bg.webp',
-                              height: 240, width: double.infinity,
-                              fit: BoxFit.cover))
-                    else
-                      Image.asset('assets/images/welcome_bg.webp',
-                          height: 240, width: double.infinity,
-                          fit: BoxFit.cover),
-                    Positioned.fill(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [
-                              Colors.transparent,
-                              kGreen900.withOpacity(0.88),
-                            ],
-                          ),
-                        ),
-                      ),
+          ? const Center(child: CircularProgressIndicator(color: kGreen700))
+          : ListView(padding: const EdgeInsets.all(14), children: [
+              Container(
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8F9FA),
+                  border: Border.all(color: const Color(0xFFA2A9B1)),
+                ),
+                padding: const EdgeInsets.all(14),
+                child: Column(children: [
+                  Text(_name,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                          fontSize: 21, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 4),
+                  Text(_nativeName,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 16)),
+                  const Divider(height: 22),
+                  if (_gateImage.isNotEmpty)
+                    Image.network(_gateImage,
+                        height: 210, width: double.infinity,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => const SizedBox()),
+                  const SizedBox(height: 8),
+                  for (final (k, v) in _rows) ...[
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 9),
+                      child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                                flex: 4,
+                                child: Text(k,
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 15))),
+                            Expanded(
+                                flex: 5,
+                                child: k == 'Website'
+                                    ? InkWell(
+                                        onTap: () => openLink(context,
+                                            'https://$_website',
+                                            lang: widget.data.lang),
+                                        child: Text(v,
+                                            style: const TextStyle(
+                                                color: Color(0xFF3366CC),
+                                                fontSize: 15)))
+                                    : Text(v,
+                                        style: const TextStyle(
+                                            color: Color(0xFF3366CC),
+                                            fontSize: 15))),
+                          ]),
                     ),
-                    Positioned(
-                      left: 18, right: 18, bottom: 16,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(_title,
-                              style: const TextStyle(
-                                  color: Colors.white, fontSize: 24,
-                                  fontWeight: FontWeight.bold, height: 1.15)),
-                          const SizedBox(height: 4),
-                          Text(l.t('govtEdwardCollegePabna'),
-                              style: const TextStyle(
-                                  color: Color(0xFFB6FF7A), fontSize: 14,
-                                  fontWeight: FontWeight.w700)),
-                        ],
-                      ),
-                    ),
-                  ]),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-                    child: Wrap(spacing: 8, runSpacing: 8, children: [
-                      Chip(avatar: const Icon(Icons.school, size: 18),
-                          label: Text(l.t('collegeInfo'))),
-                      const Chip(avatar: Icon(Icons.location_on, size: 18),
-                          label: Text('Pabna, Bangladesh')),
-                      Chip(avatar: const Icon(Icons.eco, size: 18),
-                          label: const Text('Campus Flora Explorer')),
-                    ]),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(children: [
-                      for (var i = 0;
-                          i < _extract.split(RegExp(r'\n+')).length;
-                          i++)
-                        if (_extract.split(RegExp(r'\n+'))[i].trim().isNotEmpty)
-                          Container(
-                            width: double.infinity,
-                            margin: const EdgeInsets.only(bottom: 12),
-                            padding: const EdgeInsets.all(16),
-                            decoration: BoxDecoration(
-                              color: i == 0 ? kGreen100 : Colors.white,
-                              borderRadius: BorderRadius.circular(18),
-                              border: Border.all(color: const Color(0xFFDCE8DC)),
-                            ),
-                            child: Text(
-                                _extract.split(RegExp(r'\n+'))[i].trim(),
-                                style: TextStyle(
-                                    fontSize: i == 0 ? 16 : 15,
-                                    height: 1.6,
-                                    fontWeight: i == 0
-                                        ? FontWeight.w600
-                                        : FontWeight.normal)),
-                          ),
-                      FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                            backgroundColor: kGreen700,
-                            minimumSize: const Size.fromHeight(50)),
-                        onPressed: () =>
-                            openLink(context, _url, lang: widget.data.lang),
-                        icon: const Icon(Icons.public),
-                        label: Text(l.t('sourceWikipedia')),
-                      ),
-                    ]),
-                  ),
+                    const Divider(height: 1),
+                  ],
+                  if (_logoImage.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    Image.network(_logoImage, height: 190,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, __, ___) => const SizedBox()),
+                  ],
                 ]),
+              ),
+              if (_intro.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  child: Text(_intro,
+                      style: const TextStyle(fontSize: 15.5, height: 1.55)),
+                ),
+              if (_departments.isNotEmpty)
+                _section('Departments',
+                    Column(crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          for (final d in _departments)
+                            Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 3),
+                                child: Text('•  $d',
+                                    style: const TextStyle(fontSize: 15))),
+                        ])),
+              if (_history.isNotEmpty)
+                _section('History',
+                    Column(crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          for (final h in _history)
+                            Padding(
+                                padding: const EdgeInsets.only(bottom: 10),
+                                child: Text(h,
+                                    style: const TextStyle(
+                                        fontSize: 15, height: 1.55))),
+                        ])),
+              if (_alumni.isNotEmpty)
+                _section('Noble alumni',
+                    Column(crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          for (final a in _alumni)
+                            Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 3),
+                                child: Text('•  $a',
+                                    style: const TextStyle(fontSize: 15))),
+                        ])),
+              if (_gallery.isNotEmpty)
+                _section('Gallery',
+                    GridView.count(
+                      crossAxisCount: 2, shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      mainAxisSpacing: 8, crossAxisSpacing: 8,
+                      children: [
+                        for (final u in _gallery)
+                          ClipRRect(
+                              borderRadius: BorderRadius.circular(10),
+                              child: Image.network(u, fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) =>
+                                      const SizedBox())),
+                      ],
+                    )),
+              const SizedBox(height: 14),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                    backgroundColor: kGreen700,
+                    minimumSize: const Size.fromHeight(50)),
+                onPressed: () => openLink(
+                    context,
+                    'https://en.wikipedia.org/wiki/'
+                    'Govt._Edward_College,_Pabna',
+                    lang: widget.data.lang),
+                icon: const Icon(Icons.public),
+                label: Text(l.t('sourceWikipedia')),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                  'Live from Wikipedia — updates automatically when '
+                  'the Wikipedia page changes.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12, color: Colors.black54)),
+            ]),
     );
   }
 }
@@ -7036,6 +7610,7 @@ class PlantDetailsPage extends StatefulWidget {
 
 class _PlantDetailsPageState extends State<PlantDetailsPage> {
   PlantInfo? _info;
+  Phenology? _phenology;
   bool _loadingInfo = true;
   SpeciesStats? _stats;
   int _statsTab = 0;
@@ -7063,6 +7638,10 @@ class _PlantDetailsPageState extends State<PlantDetailsPage> {
     });
     final stats = await PlantInfoService().fetchStats(s.scientificName);
     if (mounted) setState(() => _stats = stats);
+    // Item 6: auto-fill flowering/fruiting from the same API data
+    // "Flowering now" uses, so profile and dashboard agree.
+    final phen = await PlantInfoService().fetchPhenology(s.scientificName);
+    if (mounted && phen != null) setState(() => _phenology = phen);
   }
 
   @override
@@ -7578,8 +8157,15 @@ class _PlantDetailsPageState extends State<PlantDetailsPage> {
       (Icons.account_tree_outlined, l.t('family'), s.family),
       (Icons.eco_outlined, l.t('habit'), l.t(s.habit)),
       (Icons.local_florist_outlined, l.t('floweringSeason'),
-          s.floweringLabel),
-      (Icons.spa_outlined, l.t('fruiting'), s.fruiting),
+          s.floweringMonths.isNotEmpty
+              ? s.floweringLabel
+              : Species.monthRangeLabel(
+                  _phenology?.floweringMonths ?? const [])),
+      (Icons.spa_outlined, l.t('fruiting'),
+          (s.fruiting.isNotEmpty && s.fruiting != '—')
+              ? s.fruiting
+              : Species.monthRangeLabel(
+                  _phenology?.fruitingMonths ?? const [])),
       (Icons.public_outlined, l.t('origin'),
           s.native ? l.t('native') : l.t('introduced')),
       (Icons.place_outlined, l.t('location'), l.t(p.landmark)),
@@ -9021,6 +9607,12 @@ class _AddPlantPageState extends State<AddPlantPage> {
       _speciesSearch.text = scientific; });
     final info = await PlantInfoService().fetchAutofill(
         scientificName: scientific, englishName: english);
+    // Phenology auto-fill in parallel (item 6).
+    PlantInfoService().fetchPhenology(scientific).then((phen) {
+      if (mounted && seq == _autofillSeq && phen != null) {
+        setState(() => _phenology = phen);
+      }
+    });
     if (!mounted || seq != _autofillSeq) return;
     final banglaScript = RegExp(r'[\u0980-\u09FF]');
     setState(() {
@@ -9100,6 +9692,8 @@ class _AddPlantPageState extends State<AddPlantPage> {
     }
   }
 
+  Phenology? _phenology;
+
   Species _buildSpecies() {
     if (_speciesId != null) {
       final pool = [
@@ -9123,8 +9717,11 @@ class _AddPlantPageState extends State<AddPlantPage> {
       scientificName: _scientific.text.trim(),
       family: _family.text.trim().isEmpty ? '—' : _family.text.trim(),
       habit: _habit,
-      floweringMonths: const [],
-      fruiting: '—',
+      // Item 6: phenology auto-filled from iNaturalist, never
+      // hardcoded empty again.
+      floweringMonths: _phenology?.floweringMonths ?? const [],
+      fruiting: Species.monthRangeLabel(
+          _phenology?.fruitingMonths ?? const []),
       native: true,
       description: '',
       uses: '',
