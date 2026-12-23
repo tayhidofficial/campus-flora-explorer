@@ -38,7 +38,10 @@ Future<void> main() async {
   runApp(const FloraApp());
 }
 
-const String kAppVersion = '1.8.0';
+/// Single source for the in-app version. Keep in sync with the
+/// pubspec.yaml version on every release, or the update check
+/// will keep offering the installed release as an update.
+const String kAppVersion = '1.10.0';
 /// True while turn-by-turn navigation runs: shell hides bottom nav.
 final ValueNotifier<bool> kNavigationActive = ValueNotifier<bool>(false);
 
@@ -217,6 +220,11 @@ class L {
   const L(this.lang);
   String t(String key) => (_labels[key] ?? [key, key])[lang];
   static const Map<String, List<String>> _labels = {
+    'optional': ['optional', 'ঐচ্ছিক'],
+    'searchingPlants': ['Searching plants…', 'গাছ খোঁজা হচ্ছে…'],
+    'noPlantSuggestions': ['No matching plant — keep typing or check spelling', 'মিলে এমন গাছ নেই — লিখতে থাকুন বা বানান যাচাই করুন'],
+    'showPassword': ['Show password', 'পাসওয়ার্ড দেখান'],
+    'hidePassword': ['Hide password', 'পাসওয়ার্ড লুকান'],
     'noPlantsYet': ['No approved plants yet — real field data will appear here', 'এখনো অনুমোদিত গাছ নেই — আসল মাঠের ডেটা এখানে আসবে'],
     'dobTooYoung': ['Date of birth must show age 12 or above (DD-MM-YYYY)', 'জন্মতারিখে বয়স কমপক্ষে ১২ বছর হতে হবে (DD-MM-YYYY)'],
     'emailAlreadyAccount': ['An account already exists with this email. Please log in.', 'এই ইমেইলে আগেই অ্যাকাউন্ট খোলা আছে। অনুগ্রহ করে লগইন করুন।'],
@@ -2121,6 +2129,8 @@ class ProfileFormState extends State<ProfileForm> {
   bool? _usernameAvailable;
   Timer? _usernameTimer;
   final _favSearch = TextEditingController();
+  final ValueNotifier<bool> _favLoading = ValueNotifier<bool>(false);
+  int _favQueryToken = 0;
   String role = '';
   String studentLevel = '';
   String gender = '';
@@ -2170,6 +2180,7 @@ class ProfileFormState extends State<ProfileForm> {
     email.dispose();
     _usernameTimer?.cancel();
     _favSearch.dispose();
+    _favLoading.dispose();
     for (final c in [username, registrationNo, session, phone, address, dateOfBirth, bio]) {
       c.dispose();
     }
@@ -2287,7 +2298,7 @@ class ProfileFormState extends State<ProfileForm> {
       children: [
         TextField(
             controller: college,
-            decoration: _dec(l.t('collegeName'),
+            decoration: _dec('${l.t('collegeName')} *',
                 hint: l.t('govtEdwardCollege'))),
         const SizedBox(height: 12),
         TextField(
@@ -2328,7 +2339,7 @@ class ProfileFormState extends State<ProfileForm> {
               Expanded(
                 child: DropdownButtonFormField<String>(
                   value: studentLevel,
-                  decoration: _dec(l.t('level')),
+                  decoration: _dec('${l.t('level')} *'),
                   items: ['', ...kStudentLevels]
                       .map((r) => DropdownMenuItem(
                           value: r, child: Text(r.isEmpty ? l.t('select') : l.t(r))))
@@ -2486,7 +2497,13 @@ class ProfileFormState extends State<ProfileForm> {
                 .toSet()
                 .toList()
               ..sort(byName);
-            if (q.length < 3) return local.take(8);
+            if (q.length < 2) return local.take(10);
+            // Debounce: only the latest keystroke hits GBIF;
+            // superseded queries return local results only.
+            final token = ++_favQueryToken;
+            _favLoading.value = true;
+            await Future<void>.delayed(const Duration(milliseconds: 250));
+            if (token != _favQueryToken) return local.take(10);
             try {
               final remote =
                   await PlantInfoService().gbifSuggest(v.text.trim());
@@ -2500,11 +2517,74 @@ class ProfileFormState extends State<ProfileForm> {
               }
               extra.sort(byName);
               local.addAll(extra);
-            } catch (_) {}
-            return local.take(10);
+            } catch (_) {
+              // Empty/failed remote result: local suggestions stay,
+              // next keystroke retries (failures are not cached).
+            } finally {
+              if (token == _favQueryToken) _favLoading.value = false;
+            }
+            return local.take(15);
           },
           onSelected: (v) => setState(() => favouritePlant = v),
-          fieldViewBuilder: (context, controller, focus, _) => TextField(controller: controller, focusNode: focus, decoration: _dec(l.t('favouritePlant'), hint: l.t('searchHint')), onChanged: (v) => favouritePlant = v.trim()),
+          optionsViewBuilder: (context, onSelected, options) => Align(
+            alignment: Alignment.topLeft,
+            child: Material(
+              elevation: 4,
+              borderRadius: BorderRadius.circular(12),
+              child: ConstrainedBox(
+                constraints:
+                    const BoxConstraints(maxWidth: 340, maxHeight: 320),
+                child: ValueListenableBuilder<bool>(
+                  valueListenable: _favLoading,
+                  builder: (context, loading, _) => ListView(
+                    padding: EdgeInsets.zero,
+                    shrinkWrap: true,
+                    children: [
+                      if (loading)
+                        ListTile(
+                          dense: true,
+                          leading: const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2)),
+                          title: Text(l.t('searchingPlants')),
+                        ),
+                      if (!loading && options.isEmpty)
+                        ListTile(
+                          dense: true,
+                          title: Text(l.t('noPlantSuggestions')),
+                        ),
+                      for (final option in options)
+                        ListTile(
+                          dense: true,
+                          title: Text(option),
+                          onTap: () => onSelected(option),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          fieldViewBuilder: (context, controller, focus, _) => TextField(
+              controller: controller,
+              focusNode: focus,
+              decoration: _dec(l.t('favouritePlant'),
+                  hint: l.t('searchHint'),
+                  suffix: ValueListenableBuilder<bool>(
+                    valueListenable: _favLoading,
+                    builder: (context, loading, _) => loading
+                        ? const Padding(
+                            padding: EdgeInsets.all(12),
+                            child: SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2)))
+                        : const Icon(Icons.search),
+                  )),
+              onChanged: (v) => favouritePlant = v.trim()),
         ),
         const SizedBox(height: 16),
         Text(l.t('chooseAvatar'),
@@ -2583,6 +2663,7 @@ class _AuthPageState extends State<AuthPage> {
   bool _signupMode = false;
   bool _codeSent = false;
   bool _usePassword = false;
+  bool _showPassword = false;
   bool _busy = false;
   String _pendingEmail = '';
   // Google OAuth: waiting for the deep-link session return, then
@@ -2844,7 +2925,7 @@ class _AuthPageState extends State<AuthPage> {
                 keyboardType: TextInputType.emailAddress,
                 onChanged: (_) => setState(() {}),
                 decoration: InputDecoration(
-                  labelText: l.t('emailOrUsername'),
+                  label: requiredLabel('${l.t('emailOrUsername')} *'),
                   border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(14)),
                 ),
@@ -2862,9 +2943,19 @@ class _AuthPageState extends State<AuthPage> {
               if (_usePassword) ...[
                 TextField(
                   controller: _password,
-                  obscureText: true,
+                  obscureText: !_showPassword,
                   decoration: InputDecoration(
-                    labelText: l.t('password'),
+                    label: requiredLabel('${l.t('password')} *'),
+                    suffixIcon: IconButton(
+                      icon: Icon(_showPassword
+                          ? Icons.visibility_off_outlined
+                          : Icons.visibility_outlined),
+                      tooltip: l.t(_showPassword
+                          ? 'hidePassword'
+                          : 'showPassword'),
+                      onPressed: () =>
+                          setState(() => _showPassword = !_showPassword),
+                    ),
                     border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(14)),
                   ),
@@ -2924,7 +3015,7 @@ class _AuthPageState extends State<AuthPage> {
               keyboardType: TextInputType.number,
               maxLength: 8,
               decoration: InputDecoration(
-                labelText: l.t('emailCode'),
+                label: requiredLabel('${l.t('emailCode')} *'),
                 border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(14)),
               ),
@@ -3134,7 +3225,8 @@ class _DailyProfileHeaderState extends State<_DailyProfileHeader> {
   Future<String?> _resolve() async {
     final data = widget.data;
     // Favourite plant: fixed header photo, never random.
-    final fav = (data.profile?.favouritePlant ?? '').trim().toLowerCase();
+    final favRaw = (data.profile?.favouritePlant ?? '').trim();
+    final fav = favRaw.toLowerCase();
     if (fav.isNotEmpty) {
       for (final sp in data.species) {
         if (sp.scientificName.toLowerCase() == fav ||
@@ -3142,10 +3234,39 @@ class _DailyProfileHeaderState extends State<_DailyProfileHeader> {
             sp.banglaName.toLowerCase() == fav ||
             fav.contains(sp.scientificName.toLowerCase()) ||
             fav.contains(sp.englishName.toLowerCase())) {
+          // Campus observation photo first, then species photo.
+          for (final plant in data.plants.where((plant) =>
+              plant.isApproved &&
+              plant.speciesId == sp.id &&
+              plant.allPhotoPaths.isNotEmpty)) {
+            final url =
+                await data.repo.photoUrl(plant.allPhotoPaths.first);
+            if (url != null && url.isNotEmpty) return url;
+          }
           final url = await SpeciesImage.imageUrl(sp, data.lang);
           if (url.isNotEmpty) return url;
         }
       }
+      // Not a campus species: fetch a photo by name (GBIF /
+      // iNaturalist via PlantInfo), cached on device so the cover
+      // does not reload on every visit. Any failure falls through
+      // to the existing daily cover below.
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final cacheKey = 'fav_cover_${fav.replaceAll(' ', '_')}';
+        final cached = prefs.getString(cacheKey) ?? '';
+        if (cached.isNotEmpty) return cached;
+        final info = await PlantInfoService().fetchInfo(
+          scientificName: favRaw,
+          englishName: favRaw,
+          banglaName: '',
+          lang: data.lang,
+        );
+        if (info.inatPhotoUrl.isNotEmpty) {
+          await prefs.setString(cacheKey, info.inatPhotoUrl);
+          return info.inatPhotoUrl;
+        }
+      } catch (_) {}
     }
     final photoPlants = data.plants
         .where((p) => p.isApproved && p.allPhotoPaths.isNotEmpty)
@@ -3209,9 +3330,22 @@ class _ProfilePageState extends State<ProfilePage> {
   final _formKey = GlobalKey<ProfileFormState>();
   bool _editing = false;
   bool _busy = false;
+  int? _langOverride;
+
+  // This page was pushed with a data snapshot, so keep the language
+  // locally too: toggling must re-render every label on the page
+  // immediately, not only after leaving and re-entering.
+  AppData get _data => _langOverride == null
+      ? widget.data
+      : widget.data.copyWithLang(_langOverride!);
+
+  void _onLang(int lang) {
+    setState(() => _langOverride = lang);
+    widget.data.onLangChange(lang);
+  }
 
   Future<void> _save() async {
-    final data = widget.data;
+    final data = _data;
     final err = _formKey.currentState?.validate(checkEmail: false);
     if (err != null) {
       snack(context, err);
@@ -3301,7 +3435,7 @@ class _ProfilePageState extends State<ProfilePage> {
             borderRadius: BorderRadius.circular(18),
             onTap: () => Navigator.of(context).push(_SmoothRoute(
                 builder: (_) => ContributionsPage(
-                    data: widget.data, statusFilter: filter))),
+                    data: _data, statusFilter: filter))),
             child: Container(
               padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
               decoration: BoxDecoration(
@@ -3374,13 +3508,13 @@ class _ProfilePageState extends State<ProfilePage> {
 
   @override
   Widget build(BuildContext context) {
-    final data = widget.data;
+    final data = _data;
     final p = data.profile;
     if (!data.isSignedIn) {
       return Scaffold(
         appBar: AppBar(
           title: Text(data.l.t('profile')),
-          actions: [LangToggle(lang: data.lang, onChanged: data.onLangChange)],
+          actions: [LangToggle(lang: data.lang, onChanged: _onLang)],
         ),
         body: Center(
           child: Column(
@@ -3406,7 +3540,7 @@ class _ProfilePageState extends State<ProfilePage> {
       return Scaffold(
         appBar: AppBar(
           title: Text(data.l.t('editProfile')),
-          actions: [LangToggle(lang: data.lang, onChanged: data.onLangChange)],
+          actions: [LangToggle(lang: data.lang, onChanged: _onLang)],
         ),
         body: ListView(
           padding: const EdgeInsets.all(20),
@@ -3466,7 +3600,7 @@ class _ProfilePageState extends State<ProfilePage> {
                                 const Spacer(),
                                 LangToggle(
                                     lang: data.lang,
-                                    onChanged: data.onLangChange),
+                                    onChanged: _onLang),
                               ],
                             ),
                             const SizedBox(height: 6),
@@ -5359,12 +5493,12 @@ class _HomePageState extends State<HomePage> {
               species: s,
               lang: widget.data.lang,
               width: width,
-              height: 82,
+              height: 68,
               borderRadius:
                   const BorderRadius.vertical(top: Radius.circular(18)),
             ),
             Padding(
-              padding: const EdgeInsets.all(10),
+              padding: const EdgeInsets.fromLTRB(10, 7, 10, 8),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -5397,8 +5531,10 @@ class _HomePageState extends State<HomePage> {
         origin.latitude, origin.longitude, p.lat, p.lng);
     return Card(
       child: ListTile(
+        dense: true,
+        visualDensity: VisualDensity.compact,
         leading: SpeciesImage(
-            species: s, lang: widget.data.lang, width: 52, height: 52),
+            species: s, lang: widget.data.lang, width: 44, height: 44),
         title: Text('${s.englishName} · ${s.banglaName}'),
         subtitle: Text(
             '${widget.data.l.t(p.landmark)} · ${formatDistance(d)}${p.sample ? ' · ${widget.data.l.t('sampleData')}' : ''}'),
@@ -8660,7 +8796,7 @@ Future<bool> showReportDialog(
               DropdownButtonFormField<String>(
                 value: type,
                 decoration:
-                    InputDecoration(labelText: data.l.t('type')),
+                    InputDecoration(label: requiredLabel('${data.l.t('type')} *')),
                 items: const [
                   '', 'Suggest edit',
                   'Wrong location',
@@ -8679,7 +8815,7 @@ Future<bool> showReportDialog(
                 controller: message,
                 maxLines: 3,
                 decoration: InputDecoration(
-                  labelText: data.l.t('whatWrong'),
+                  label: requiredLabel('${data.l.t('whatWrong')} *'),
                   hintText: data.l.t('reportHint'),
                 ),
               ),
@@ -8819,13 +8955,15 @@ class _PlantListPageState extends State<PlantListPage> {
                       final species = data.speciesOf(plant);
                       return Card(
                         margin: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 5),
+                            horizontal: 14, vertical: 3),
                         child: ListTile(
+                          dense: true,
+                          visualDensity: VisualDensity.compact,
                           leading: SpeciesImage(
                               species: species,
                               lang: data.lang,
-                              width: 56,
-                              height: 56),
+                              width: 48,
+                              height: 48),
                           title: Row(
                             children: [
                               Expanded(
@@ -8901,10 +9039,12 @@ class SpeciesListPage extends StatelessWidget {
                     data.plants.where((p) => p.speciesId == sp.id).toList();
                 return Card(
                   margin:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
                   child: ListTile(
+                    dense: true,
+                    visualDensity: VisualDensity.compact,
                     leading: SpeciesImage(
-                        species: sp, lang: data.lang, width: 56, height: 56),
+                        species: sp, lang: data.lang, width: 48, height: 48),
                     title: Row(
                       children: [
                         Expanded(
@@ -8974,13 +9114,15 @@ class FamilyListPage extends StatelessWidget {
                     .length;
                 return Card(
                   margin:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
                   child: ListTile(
+                    dense: true,
+                    visualDensity: VisualDensity.compact,
                     leading: SpeciesImage(
                         species: members.first,
                         lang: data.lang,
-                        width: 56,
-                        height: 56),
+                        width: 48,
+                        height: 48),
                     title: Text(family,
                         style: const TextStyle(fontWeight: FontWeight.bold)),
                     subtitle: Text(
@@ -10168,7 +10310,7 @@ class _AddPlantPageState extends State<AddPlantPage> {
             Expanded(
                 child: TextField(
                     controller: _bangla,
-                    decoration: _dec(data.l.t('banglaName'),
+                    decoration: _dec('${data.l.t('banglaName')} (${data.l.t('optional')})',
                         hint: 'যেমন কৃষ্ণচূড়া'))),
           ]),
           const SizedBox(height: 12),
@@ -10188,13 +10330,13 @@ class _AddPlantPageState extends State<AddPlantPage> {
             Expanded(
                 child: TextField(
                     controller: _family,
-                    decoration: _dec(data.l.t('family'),
+                    decoration: _dec('${data.l.t('family')} (${data.l.t('optional')})',
                         hint: data.l.t('familyAutoGbif')))),
           ]),
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
             value: _habit,
-            decoration: _dec(data.l.t('habit')),
+            decoration: _dec('${data.l.t('habit')} *'),
             items: const ['', 'Tree', 'Shrub', 'Herb', 'Climber', 'Grass']
                 .map((h) => DropdownMenuItem(
                     value: h,
@@ -10243,12 +10385,12 @@ class _AddPlantPageState extends State<AddPlantPage> {
           const SizedBox(height: 12),
           TextField(
               controller: _observedAt,
-              decoration: _dec(data.l.t('observedAt'),
+              decoration: _dec('${data.l.t('observedAt')} (${data.l.t('optional')})',
                   hint: '2026-12-21 10:30')),
           const SizedBox(height: 14),
           DropdownButtonFormField<double>(
             value: _heightM,
-            decoration: _dec(data.l.t('heightApprox')),
+            decoration: _dec('${data.l.t('heightApprox')} *'),
             items: [
               DropdownMenuItem(value: 0.0, child: Text(data.l.t('select'))),
               DropdownMenuItem(
@@ -10274,7 +10416,7 @@ class _AddPlantPageState extends State<AddPlantPage> {
             const SizedBox(height: 12),
             TextField(
                 controller: _otherLandmark,
-                decoration: _dec(data.l.t('landmarkName'),
+                decoration: _dec('${data.l.t('landmarkName')} *',
                     hint: data.l.t('writePlaceName'))),
           ],
           const SizedBox(height: 14),
@@ -10287,7 +10429,7 @@ class _AddPlantPageState extends State<AddPlantPage> {
                   controller: _quantity,
                   enabled: !_uncountable,
                   keyboardType: TextInputType.number,
-                  decoration: _dec(data.l.t('quantity'),
+                  decoration: _dec('${data.l.t('quantity')} (${data.l.t('optional')})',
                       hint: data.l.t('howManyPlants')),
                 ),
               ),
@@ -10311,7 +10453,7 @@ class _AddPlantPageState extends State<AddPlantPage> {
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
             value: _condition,
-            decoration: _dec(data.l.t('condition')),
+            decoration: _dec('${data.l.t('condition')} *'),
             items: ['', ...kConditions]
                 .map((h) => DropdownMenuItem(
                     value: h, child: Text(h.isEmpty ? data.l.t('select') : data.l.t(h))))
@@ -10339,7 +10481,7 @@ class _AddPlantPageState extends State<AddPlantPage> {
             TextField(
               controller: _threats,
               maxLines: 2,
-              decoration: _dec(data.l.t('threatsManual'),
+              decoration: _dec('${data.l.t('threatsManual')} (${data.l.t('optional')})',
                   hint: data.l.t('threatsHint')),
             ),
           ],
@@ -10348,7 +10490,7 @@ class _AddPlantPageState extends State<AddPlantPage> {
             controller: _notes,
             maxLines: 3,
             decoration:
-                _dec(data.l.t('notes'), hint: data.l.t('notesHint')),
+                _dec('${data.l.t('notes')} (${data.l.t('optional')})', hint: data.l.t('notesHint')),
           ),
           const SizedBox(height: 20),
           SizedBox(
@@ -10494,8 +10636,12 @@ class ContributionsPage extends StatelessWidget {
   }
 
   Widget _statusChip(String status) => Chip(
+        visualDensity: VisualDensity.compact,
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        labelPadding: const EdgeInsets.symmetric(horizontal: 6),
+        padding: EdgeInsets.zero,
         label: Text(statusLabel(status, data.lang),
-            style: const TextStyle(color: Colors.white, fontSize: 12)),
+            style: const TextStyle(color: Colors.white, fontSize: 11.5)),
         backgroundColor: statusColor(status),
       );
 
@@ -10512,14 +10658,14 @@ class ContributionsPage extends StatelessWidget {
                 builder: (_) => PlantDetailsPage(data: data, plant: p)))
             : null,
         child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+        padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
                 SpeciesImage(
-                    species: s, lang: data.lang, width: 52, height: 52),
+                    species: s, lang: data.lang, width: 44, height: 44),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text('${s.englishName} · ${s.banglaName}',
@@ -10531,10 +10677,10 @@ class ContributionsPage extends StatelessWidget {
             Text('${data.l.t(p.landmark)} · ${p.submittedAt.split('T').first}',
                 style: const TextStyle(color: Colors.black54)),
             if (p.reviewNote.isNotEmpty) ...[
-              const SizedBox(height: 8),
+              const SizedBox(height: 6),
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.all(10),
+                padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
                   color: Colors.orange.shade50,
                   borderRadius: BorderRadius.circular(10),
@@ -10811,7 +10957,7 @@ class _AdminPageState extends State<AdminPage> {
                   controller: note,
                   maxLines: 2,
                   decoration: InputDecoration(
-                      labelText: data.l.t('noteToReporter')),
+                      labelText: '${data.l.t('noteToReporter')} (${data.l.t('optional')})'),
                 ),
               ],
             ),
