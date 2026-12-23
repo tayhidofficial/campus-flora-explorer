@@ -1,5 +1,5 @@
 {
-  "version": "1.8.0",
-  "download_url": "https://github.com/tayhidofficial/campus-flora-explorer/releases/download/v1.8.0/CampusFloraExplorer.apk",
-  "notes": "Database hard fix: profile save/read-back, auto profile creation, admin above rules, submit-to-admin approval. Wikipedia college page auto-updating, weather dashboard hourly/7-day, flowering auto-fill, favourite suggestions, route-up navigation, large splash logo."
+  "version": "1.9.0",
+  "download_url": "https://github.com/tayhidofficial/campus-flora-explorer/releases/download/v1.9.0/CampusFloraExplorer.apk",
+  "notes": "Database fixed and verified: admin registry, profile save, submit-to-admin approval. Favourite plant suggestions follow the typed alphabet; hero weather shows full values with clear units."
 }
