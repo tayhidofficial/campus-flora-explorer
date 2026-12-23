@@ -9682,10 +9682,10 @@ class _AddPlantPageState extends State<AddPlantPage> {
         return;
       }
       setState(() {
-        _lat.text = pos.latitude.toStringAsFixed(5);
-        _lng.text = pos.longitude.toStringAsFixed(5);
+        _lat.text = pos!.latitude.toStringAsFixed(5);
+        _lng.text = pos!.longitude.toStringAsFixed(5);
         _gpsNoteKey = 'gpsAccuracyNote';
-        _gpsAccuracy = pos.accuracy.round();
+        _gpsAccuracy = pos!.accuracy.round();
       });
     } catch (_) {
       if (mounted) snack(context, widget.data.l.t('couldNotGetGps'));
