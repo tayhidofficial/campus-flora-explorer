@@ -2461,23 +2461,45 @@ class ProfileFormState extends State<ProfileForm> {
           optionsBuilder: (v) async {
             final q = v.text.trim().toLowerCase();
             if (q.isEmpty) return const Iterable<String>.empty();
+            // v1.9 item 1: only prefix matches (a name, or any word in
+            // a name, starting with the typed text) — typing "h" must
+            // never suggest a plant that merely contains "h" somewhere.
+            // Campus species first, then GBIF; alphabetical within each.
+            bool prefixMatch(String name) => name
+                .toLowerCase()
+                .split(RegExp(r'[\s\-]+'))
+                .any((word) => word.startsWith(q));
+            // Name-start prefix matches rank before word-prefix
+            // matches; alphabetical within each rank.
+            int rank(String name) =>
+                name.toLowerCase().startsWith(q) ? 0 : 1;
+            int byName(String a, String b) {
+              final r = rank(a).compareTo(rank(b));
+              return r != 0 ? r : a.toLowerCase().compareTo(b.toLowerCase());
+            }
             final local = widget.species
                 .where((sp) =>
-                    sp.englishName.toLowerCase().contains(q) ||
-                    sp.banglaName.contains(q) ||
-                    sp.scientificName.toLowerCase().contains(q))
+                    prefixMatch(sp.scientificName) ||
+                    prefixMatch(sp.englishName) ||
+                    prefixMatch(sp.banglaName))
                 .map((sp) => sp.scientificName)
-                .toList();
+                .toSet()
+                .toList()
+              ..sort(byName);
             if (q.length < 3) return local.take(8);
             try {
               final remote =
                   await PlantInfoService().gbifSuggest(v.text.trim());
               final seen = local.map((e) => e.toLowerCase()).toSet();
+              final extra = <String>[];
               for (final r in remote) {
-                if (seen.add(r.scientificName.toLowerCase())) {
-                  local.add(r.scientificName);
+                if (prefixMatch(r.scientificName) &&
+                    seen.add(r.scientificName.toLowerCase())) {
+                  extra.add(r.scientificName);
                 }
               }
+              extra.sort(byName);
+              local.addAll(extra);
             } catch (_) {}
             return local.take(10);
           },
@@ -4380,18 +4402,42 @@ class _HeroWeatherLineState extends State<HeroWeatherLine> {
                 data: widget.data, position: widget.position))),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(icon, size: 18, color: const Color(0xFFB6FF7A)),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(value,
-                  maxLines: 1, overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w800)),
-            ),
-          ]),
+          // v1.9 item 3: full value + unit and a clear label, never
+          // truncated — FittedBox scales down instead of ellipsis.
+          child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(icon, size: 18, color: const Color(0xFFB6FF7A)),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(value,
+                          maxLines: 1,
+                          softWrap: false,
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800)),
+                    ),
+                  ),
+                ]),
+                const SizedBox(height: 1),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(label,
+                      maxLines: 1,
+                      softWrap: false,
+                      style: const TextStyle(
+                          color: Color(0xFFD9F99D),
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600)),
+                ),
+              ]),
         ),
       ),
     );
@@ -4419,10 +4465,14 @@ class _HeroWeatherLineState extends State<HeroWeatherLine> {
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: Colors.white.withOpacity(0.35)),
       ),
+      // v1.9 item 3: 2 columns x 3 rows so every value + unit fits
+      // in full even on a narrow phone (3 columns truncated them).
       child: Column(children: [
-        Row(children: [for (var i = 0; i < 3; i++) Expanded(child: items[i])]),
+        Row(children: [Expanded(child: items[0]), Expanded(child: items[1])]),
         const SizedBox(height: 6),
-        Row(children: [for (var i = 3; i < 6; i++) Expanded(child: items[i])]),
+        Row(children: [Expanded(child: items[2]), Expanded(child: items[3])]),
+        const SizedBox(height: 6),
+        Row(children: [Expanded(child: items[4]), Expanded(child: items[5])]),
       ]),
     );
     final effect = Row(children: [
