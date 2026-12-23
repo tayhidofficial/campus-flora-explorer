@@ -9664,7 +9664,7 @@ class _AddPlantPageState extends State<AddPlantPage> {
       }
     });
     if (!mounted || seq != _autofillSeq) return;
-                .split(RegExp(r'[\s\-]+'))
+    final banglaScript = RegExp(r'[\u0980-\u09FF]');
     setState(() {
       _family.text = info.gbifFamily.isNotEmpty ? info.gbifFamily : family;
       _english.text = info.englishName.isNotEmpty
