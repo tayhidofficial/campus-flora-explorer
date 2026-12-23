@@ -17,7 +17,7 @@ async function fcmAccessToken(sa: any): Promise<string> {
     iat: now, exp: now + 3600,
   })).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
   const unsigned = `${header}.${claim}`;
-  const pem = sa.private_key.replace(/-----[^-]+-----/g, "").replace(/\s/g, "");
+  const pem = String(sa.private_key).replace(/\\n/g, "\n").replace(/-----[^-]+-----/g, "").replace(/\s/g, "");
   const der = Uint8Array.from(atob(pem), (c) => c.charCodeAt(0));
   const key = await crypto.subtle.importKey(
     "pkcs8", der, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
@@ -53,6 +53,23 @@ Deno.serve(async (req) => {
     const token = await fcmAccessToken(sa);
     if (!token) return Response.json({ ok: false, note: "auth failed" });
     const landmark = record.landmark ?? "";
+    // Plant name for the banner: species english/bangla name.
+    let plantName = "";
+    try {
+      const url = Deno.env.get("SUPABASE_URL");
+      const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+      if (url && key && record.species_id) {
+        const r = await fetch(
+          `${url}/rest/v1/species?id=eq.${record.species_id}&select=english_name,bangla_name,scientific_name`,
+          { headers: { apikey: key, Authorization: `Bearer ${key}` } },
+        );
+        const rows = await r.json();
+        if (Array.isArray(rows) && rows[0]) {
+          plantName = rows[0].english_name || rows[0].bangla_name ||
+            rows[0].scientific_name || "";
+        }
+      }
+    } catch (e) { console.error("species lookup", String(e)); }
     const res = await fetch(
       `https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`,
       {
@@ -65,10 +82,9 @@ Deno.serve(async (req) => {
           message: {
             topic: "new_plants",
             notification: {
-              title: "🌿 New plant on campus",
-              body: landmark
-                ? `A new verified plant was added near ${landmark}.`
-                : "A new verified plant was added to the campus map.",
+              title: "🌿 New plant added",
+              body: [plantName, landmark].filter(Boolean).join(" · ") ||
+                "A new verified plant was added to the campus map.",
             },
             data: { plant_id: String(record.id ?? ""), type: "new_plant" },
             android: {
@@ -80,7 +96,8 @@ Deno.serve(async (req) => {
       },
     );
     return Response.json({ ok: res.ok, status: res.status });
-  } catch (_) {
-    return Response.json({ ok: false });
+  } catch (e) {
+    console.error("send-push error", String(e));
+    return Response.json({ ok: false, error: String(e) });
   }
 });
